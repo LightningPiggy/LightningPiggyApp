@@ -3,8 +3,8 @@ Unit tests for the hero image choices.
 
 HERO_SECTIONS groups the characters for the Hero Image picker; HERO_OPTIONS
 flattens them (plus "None") for the picker rows and the tap-to-cycle order.
-Every option needs art in both densities, and the stored values of the
-original heroes must never change.
+Every option needs art in all three densities (80x100, 120x150 and
+160x200), and the stored values of the original heroes must never change.
 
 Usage:
     MPOS_HOME=/path/to/MicroPythonOS bash tests/unittest.sh tests/test_hero_sections.py
@@ -31,6 +31,13 @@ def _exists(path):
         return True
     except OSError:
         return False
+
+
+def _png_size(path):
+    # Width and height from the PNG's IHDR chunk.
+    with open(path, "rb") as f:
+        head = f.read(24)
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
 
 
 class TestHeroSections(unittest.TestCase):
@@ -83,17 +90,31 @@ class TestHeroSections(unittest.TestCase):
         values = [value for _, options in HERO_SECTIONS for _, value in options]
         self.assertEqual(len(values), len(set(values)))
 
-    def test_every_hero_has_art_in_both_densities(self):
+    def test_every_hero_has_art_in_every_density(self):
         res = _app_dir() + "/res/"
         missing = []
         for _, value in HERO_OPTIONS:
             if value == "none":
                 continue
-            for density in ("mdpi", "hdpi"):
+            for density in ("mdpi", "hdpi", "xhdpi"):
                 path = res + "drawable-" + density + "/hero_" + value + ".png"
                 if not _exists(path):
                     missing.append(path)
         self.assertEqual(missing, [])
+
+    def test_hero_art_fits_its_box(self):
+        # Each file fits its density's 4:5 box and fills it in at least one
+        # direction (the mdpi penguin is 78x100, for example).
+        res = _app_dir() + "/res/"
+        wrong = []
+        for density, (bw, bh) in (("mdpi", (80, 100)), ("hdpi", (120, 150)), ("xhdpi", (160, 200))):
+            for _, value in HERO_OPTIONS:
+                if value == "none":
+                    continue
+                w, h = _png_size(res + "drawable-" + density + "/hero_" + value + ".png")
+                if w > bw or h > bh or (w != bw and h != bh):
+                    wrong.append("%s/%s %dx%d" % (density, value, w, h))
+        self.assertEqual(wrong, [])
 
     def test_labels(self):
         self.assertEqual(_hero_label("lightningpiggy"), "Lightning Piggy")

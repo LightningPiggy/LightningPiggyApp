@@ -85,14 +85,26 @@ def _migrate_legacy_symbol_denom(prefs):
 # ("hdpi"); pixel-perfect 120x150 art for it lives in res/drawable-hdpi/.
 # Class selection uses the screen's SMALLER dimension so portrait/landscape
 # variants of the same panel resolve identically.
+# Screens of 480 px and up on the smaller side (e.g. the 800x480 4.3" panel)
+# get the hero at 2x ("xhdpi"), with 160x200 art in res/drawable-xhdpi/.
 HERO_BASE_W = 80
 HERO_BASE_H = 100
 _HDPI_MIN_DIMENSION = 300  # min(width, height) >= this -> hdpi class
+_XHDPI_MIN_DIMENSION = 480  # min(width, height) >= this -> xhdpi hero art
 
 
 def _hero_density_factor(width, height):
     """1.0 on classic (mdpi) screens, 1.5 on hdpi-class screens."""
     return 1.5 if min(width, height) >= _HDPI_MIN_DIMENSION else 1.0
+
+
+def _hero_size_factor(width, height):
+    """Scale of the hero over its 80x100 base: 1.0, 1.5, or 2.0 on
+    xhdpi-class screens. Only the hero uses the 2.0 step; fonts keep the
+    two steps of _hero_density_factor."""
+    if min(width, height) >= _XHDPI_MIN_DIMENSION:
+        return 2.0
+    return _hero_density_factor(width, height)
 
 
 # --- Density-aware font step -------------------------------------------------
@@ -125,25 +137,38 @@ def _density_font(base):
     return getattr(lv, "font_montserrat_%d" % size)
 
 
+# Hero art sizes, largest first: (scale over the 80x100 base, res folder).
+_HERO_ART = ((2.0, "drawable-xhdpi"), (1.5, "drawable-hdpi"), (1.0, "drawable-mdpi"))
+
+
 def _resolve_hero_src(icon_path, hero, factor, path_exists):
     """Pick the hero PNG and LVGL zoom (256 = 1.0x) for a density factor.
 
     Prefers art authored for the screen's own density class (rendered
-    unscaled). While hdpi art doesn't exist yet for a given hero, falls
-    back to the mdpi file upscaled at runtime: slightly soft, but the
-    mascot keeps its intended proportion on big screens instead of
-    rendering as a postage stamp. `path_exists` is injected for
-    testability; it receives the path WITHOUT the LVGL "M:" driver
-    prefix (that prefix is for the image decoder, not the filesystem).
+    unscaled). When a hero has no art at that size, falls back to the next
+    smaller size upscaled at runtime: slightly soft, but the mascot keeps
+    its intended proportion on big screens instead of rendering as a
+    postage stamp. The mdpi file is the baseline and is never probed.
+    `path_exists` is injected for testability; it receives the path
+    WITHOUT the LVGL "M:" driver prefix (that prefix is for the image
+    decoder, not the filesystem).
     """
-    mdpi = icon_path + "res/drawable-mdpi/hero_" + hero + ".png"
-    if factor == 1.0:
-        return mdpi, 256
-    hdpi = icon_path + "res/drawable-hdpi/hero_" + hero + ".png"
-    fs_path = hdpi[2:] if hdpi.startswith("M:") else hdpi
-    if path_exists(fs_path):
-        return hdpi, 256
-    return mdpi, int(256 * factor)
+    for art_factor, folder in _HERO_ART:
+        if art_factor > factor:
+            continue
+        src = icon_path + "res/" + folder + "/hero_" + hero + ".png"
+        if art_factor == 1.0:
+            return src, int(256 * factor)
+        fs_path = src[2:] if src.startswith("M:") else src
+        if path_exists(fs_path):
+            return src, int(256 * factor / art_factor)
+
+
+def _hero_pivot(factor, zoom):
+    """Centre of the source image _resolve_hero_src picked, for set_pivot()
+    (an upscaled fallback must scale around its own centre)."""
+    scale = factor * 256 / zoom
+    return int(HERO_BASE_W * scale) // 2, int(HERO_BASE_H * scale) // 2
 
 
 # --- Hero image choices ------------------------------------------------------
@@ -947,7 +972,7 @@ class HeroImageSettingsActivity(Activity):
         # Slot-aware key from CustomiseSettingsActivity ("hero_image_2" for slot 2).
         self._key = self.setting.get("key") or "hero_image"
         current = self.prefs.get_string(self._key, "lightningpiggy")
-        self._factor = _screen_density_factor()
+        self._factor = _hero_size_factor(DisplayMetrics.width(), DisplayMetrics.height())
         preview_w = int(HERO_BASE_W * self._factor)
         preview_h = int(HERO_BASE_H * self._factor)
 
@@ -1062,7 +1087,7 @@ class HeroImageSettingsActivity(Activity):
                                       DisplayWallet._asset_exists)
         self.preview.set_src(src)
         # Same pivot/scale handling as DisplayWallet._update_hero_image.
-        self.preview.set_pivot(HERO_BASE_W // 2, HERO_BASE_H // 2)
+        self.preview.set_pivot(*_hero_pivot(self._factor, zoom))
         self.preview.set_scale(zoom)
         self.preview.center()
         self.preview.remove_flag(lv.obj.FLAG.HIDDEN)
@@ -2476,7 +2501,8 @@ class DisplayWallet(Activity):
         # Density-aware mascot size: native 80x100 on classic screens,
         # 1.5x (120x150) on hdpi-class screens so the hero keeps its
         # intended share of a bigger panel instead of shrinking.
-        factor = _hero_density_factor(DisplayMetrics.width(), screen_h)
+        # 2x (160x200) on xhdpi-class screens.
+        factor = _hero_size_factor(DisplayMetrics.width(), screen_h)
         container_w = int(HERO_BASE_W * factor)
         container_h = int(HERO_BASE_H * factor)
         self.hero_container.set_size(container_w, container_h)
@@ -2494,7 +2520,8 @@ class DisplayWallet(Activity):
             # source image's center so the art stays centered in the
             # container. Always set both so switching hero/screen never
             # inherits a stale zoom from a previous selection.
-            self.hero_image.set_pivot(HERO_BASE_W // 2, HERO_BASE_H // 2)
+            # (With xhdpi the fallback can also be the hdpi file.)
+            self.hero_image.set_pivot(*_hero_pivot(factor, zoom))
             self.hero_image.set_scale(zoom)
             self.hero_image.center()
             self.hero_image.remove_flag(lv.obj.FLAG.HIDDEN)
