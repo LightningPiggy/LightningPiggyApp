@@ -2,6 +2,7 @@
 =====
 - Payment sound follows the speaker chosen in Settings > Audio. On MicroPythonOS 0.22.0 and later that includes a piezo buzzer, so boards with only a buzzer (Fri3d badges, M5Stack Fire, ODROID-GO, LilyGO T4 and others) now play the payment sound too. Older firmware keeps using the i2s speaker, as before
 - Sync nostr_service.py with com_micropythonos_nostr app (NIP-17 private chat changes only; nothing changes for Nostr Wallet Connect)
+- 18 new heroes, and the Hero Image picker now groups them in sections: Lightning Piggy (Lightning Piggy, Love, Logo), Family (Chicken, Dino, Dog, Honey Badger, Lion, Llama, Penguin, Squirrel), Friends (Kiki, Rufus, Toby and Ubel Owl from Kiki & Rufus by Ubel Owl Studios, and Fart Face 2000) and Origin Story (Hodlnaut, Schifty, Craig, White Rabbit, Satoshi, Hal and Torogoz, named as in the Lightning Piggy origin story). The picker shows a preview of the chosen hero beside the list, and a tap saves the choice straight away. Each new hero has art for both screen densities (80x100 and 120x150). Tapping the hero on the main display still cycles through all of them in picker order. Saved choices keep working
 
 0.7.7
 =====
