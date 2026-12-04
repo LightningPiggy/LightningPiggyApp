@@ -85,14 +85,26 @@ def _migrate_legacy_symbol_denom(prefs):
 # ("hdpi"); pixel-perfect 120x150 art for it lives in res/drawable-hdpi/.
 # Class selection uses the screen's SMALLER dimension so portrait/landscape
 # variants of the same panel resolve identically.
+# Screens of 480 px and up on the smaller side (e.g. the 800x480 4.3" panel)
+# get the hero at 2x ("xhdpi"), with 160x200 art in res/drawable-xhdpi/.
 HERO_BASE_W = 80
 HERO_BASE_H = 100
 _HDPI_MIN_DIMENSION = 300  # min(width, height) >= this -> hdpi class
+_XHDPI_MIN_DIMENSION = 480  # min(width, height) >= this -> xhdpi hero art
 
 
 def _hero_density_factor(width, height):
     """1.0 on classic (mdpi) screens, 1.5 on hdpi-class screens."""
     return 1.5 if min(width, height) >= _HDPI_MIN_DIMENSION else 1.0
+
+
+def _hero_size_factor(width, height):
+    """Scale of the hero over its 80x100 base: 1.0, 1.5, or 2.0 on
+    xhdpi-class screens. Only the hero uses the 2.0 step; fonts keep the
+    two steps of _hero_density_factor."""
+    if min(width, height) >= _XHDPI_MIN_DIMENSION:
+        return 2.0
+    return _hero_density_factor(width, height)
 
 
 # --- Density-aware font step -------------------------------------------------
@@ -125,25 +137,91 @@ def _density_font(base):
     return getattr(lv, "font_montserrat_%d" % size)
 
 
+# Hero art sizes, largest first: (scale over the 80x100 base, res folder).
+_HERO_ART = ((2.0, "drawable-xhdpi"), (1.5, "drawable-hdpi"), (1.0, "drawable-mdpi"))
+
+
 def _resolve_hero_src(icon_path, hero, factor, path_exists):
     """Pick the hero PNG and LVGL zoom (256 = 1.0x) for a density factor.
 
     Prefers art authored for the screen's own density class (rendered
-    unscaled). While hdpi art doesn't exist yet for a given hero, falls
-    back to the mdpi file upscaled at runtime: slightly soft, but the
-    mascot keeps its intended proportion on big screens instead of
-    rendering as a postage stamp. `path_exists` is injected for
-    testability; it receives the path WITHOUT the LVGL "M:" driver
-    prefix (that prefix is for the image decoder, not the filesystem).
+    unscaled). When a hero has no art at that size, falls back to the next
+    smaller size upscaled at runtime: slightly soft, but the mascot keeps
+    its intended proportion on big screens instead of rendering as a
+    postage stamp. The mdpi file is the baseline and is never probed.
+    `path_exists` is injected for testability; it receives the path
+    WITHOUT the LVGL "M:" driver prefix (that prefix is for the image
+    decoder, not the filesystem).
     """
-    mdpi = icon_path + "res/drawable-mdpi/hero_" + hero + ".png"
-    if factor == 1.0:
-        return mdpi, 256
-    hdpi = icon_path + "res/drawable-hdpi/hero_" + hero + ".png"
-    fs_path = hdpi[2:] if hdpi.startswith("M:") else hdpi
-    if path_exists(fs_path):
-        return hdpi, 256
-    return mdpi, int(256 * factor)
+    for art_factor, folder in _HERO_ART:
+        if art_factor > factor:
+            continue
+        src = icon_path + "res/" + folder + "/hero_" + hero + ".png"
+        if art_factor == 1.0:
+            return src, int(256 * factor)
+        fs_path = src[2:] if src.startswith("M:") else src
+        if path_exists(fs_path):
+            return src, int(256 * factor / art_factor)
+
+
+def _hero_pivot(factor, zoom):
+    """Centre of the source image _resolve_hero_src picked, for set_pivot()
+    (an upscaled fallback must scale around its own centre)."""
+    scale = factor * 256 / zoom
+    return int(HERO_BASE_W * scale) // 2, int(HERO_BASE_H * scale) // 2
+
+
+# --- Hero image choices ------------------------------------------------------
+# The Hero Image picker shows the characters under these section headings, in
+# this order, with "None" last. Each option is (label, value): the value is
+# what the per-slot `hero_image` pref stores and names the art in
+# res/drawable-mdpi/hero_<value>.png (80x100) and res/drawable-hdpi/ (120x150).
+# Existing values must never change, or saved choices stop resolving.
+HERO_SECTIONS = [
+    ("Lightning Piggy", [
+        ("Lightning Piggy", "lightningpiggy"),
+        ("Lightning Piggy Love", "lightningpiggy_love"),
+        ("Lightning Piggy Logo", "logo"),
+    ]),
+    ("Family", [
+        ("Lightning Chicken", "chicken"),
+        ("Lightning Dino", "dino"),
+        ("Lightning Dog", "dog"),
+        ("Lightning Honey Badger", "honey_badger"),
+        ("Lightning Lion", "lion"),
+        ("Lightning Llama", "llama"),
+        ("Lightning Penguin", "lightningpenguin"),
+        ("Lightning Squirrel", "squirrel"),
+    ]),
+    # Partnership heroes: Kiki & Rufus by Ubel Owl Studios, and FF2K.
+    ("Friends", [
+        ("Kiki", "kiki"),
+        ("Rufus", "rufus"),
+        ("Toby", "toby"),
+        ("Ubel Owl", "ubel_owl"),
+        ("Fart Face 2000 (FF2K)", "lightningpiggy_ff2k"),
+    ]),
+    # Named as in the story, in the order they appear there:
+    # https://lightningpiggy.com/about/origin-story/
+    ("Origin Story", [
+        ("Hodlnaut", "hodlnaut"),
+        ("Schifty", "schifty"),
+        ("Craig", "craig"),
+        ("White Rabbit", "white_rabbit"),
+        ("Satoshi", "satoshi"),
+        ("Hal", "hal"),
+        ("Torogoz", "torogoz"),
+    ]),
+]
+HERO_OPTIONS = [option for _, options in HERO_SECTIONS for option in options] + [("None", "none")]
+
+
+def _hero_label(value):
+    """Picker label for a stored `hero_image` value (the value itself if unknown)."""
+    for label, option_value in HERO_OPTIONS:
+        if option_value == value:
+            return label
+    return value
 
 
 # --- Payment sound effects ---------------------------------------------------
@@ -512,22 +590,13 @@ class CustomiseSettingsActivity(SettingsActivity):
         s = _slot_suffix(active_slot)
         hero_key = "hero_image" + s
         denom_key = "balance_denomination" + s
-        hero_options = [
-            ("Lightning Piggy", "lightningpiggy"),
-            ("Lightning Piggy Love", "lightningpiggy_love"),
-            ("Fart Face 2000 (FF2K)", "lightningpiggy_ff2k"),
-            ("Lightning Penguin", "lightningpenguin"),
-            ("Lightning Piggy Logo", "logo"),
-            ("None", "none"),
-        ]
-        # MPOS 0.9.6+ renders the human-readable label from `ui_options` in
-        # the settings row (both initial render and post-save), so the
-        # earlier stopgap closure that hand-patched the value_label after
-        # a save is no longer needed — the framework handles it.
+        # Custom picker (not the stock radio screen) so the characters can sit
+        # under section headings with a preview of the chosen one. See
+        # HeroImageSettingsActivity and HERO_SECTIONS.
         hero_setting = {
-            "title": "Hero Image", "key": hero_key, "ui": "radiobuttons",
-            "ui_options": hero_options,
-            "default_value": "lightningpiggy",
+            "title": "Hero Image", "key": hero_key, "ui": "activity",
+            "activity_class": HeroImageSettingsActivity,
+            "placeholder": _hero_label(self.prefs.get_string(hero_key, "lightningpiggy")),
             "changed_callback": callbacks.get("hero_image"),
         }
         # Optional free-text label rendered below the hero image (e.g.
@@ -885,6 +954,167 @@ class PaymentSoundSettingsActivity(Activity):
         changed_callback = self.setting.get("changed_callback")
         if changed_callback:
             changed_callback(new_value)
+
+
+class HeroImageSettingsActivity(Activity):
+    """Hero picker: the characters of HERO_SECTIONS listed under their section
+    headings, with a preview of the chosen hero beside the list.
+
+    Like the payment sound picker, a tap is the decision: it saves the active
+    slot's hero at once (the main display updates through the
+    changed_callback) and Done just leaves.
+    """
+
+    def onCreate(self):
+        extras = self.getIntent().extras or {}
+        self.prefs = extras.get("prefs")
+        self.setting = extras.get("setting") or {}
+        # Slot-aware key from CustomiseSettingsActivity ("hero_image_2" for slot 2).
+        self._key = self.setting.get("key") or "hero_image"
+        current = self.prefs.get_string(self._key, "lightningpiggy")
+        self._factor = _hero_size_factor(DisplayMetrics.width(), DisplayMetrics.height())
+        preview_w = int(HERO_BASE_W * self._factor)
+        preview_h = int(HERO_BASE_H * self._factor)
+
+        screen = lv.obj()
+        screen.set_style_pad_all(DisplayMetrics.pct_of_width(2), lv.PART.MAIN)
+        screen.set_style_border_width(0, lv.PART.MAIN)
+        screen.set_flex_flow(lv.FLEX_FLOW.ROW)
+        screen.remove_flag(lv.obj.FLAG.SCROLLABLE)
+        _apply_screen_theme(screen)
+
+        # Left: title, then the scrollable list of sections and options.
+        options_col = lv.obj(screen)
+        options_col.set_flex_grow(1)
+        options_col.set_height(lv.pct(100))
+        options_col.set_style_border_width(0, lv.PART.MAIN)
+        options_col.set_style_pad_all(0, lv.PART.MAIN)
+        options_col.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
+        options_col.set_flex_flow(lv.FLEX_FLOW.COLUMN)
+
+        title = lv.label(options_col)
+        title.set_text("Hero Image")
+        title.set_style_text_font(lv.font_montserrat_16, lv.PART.MAIN)
+
+        # One shared pair of radio styles for every option.
+        self._radio_style = lv.style_t()
+        self._radio_style.init()
+        self._radio_style.set_radius(lv.RADIUS_CIRCLE)
+        self._radio_checked_style = lv.style_t()
+        self._radio_checked_style.init()
+        self._radio_checked_style.set_bg_image_src(None)
+
+        self.active_index = -1
+        self.checkboxes = []
+        for section_title, options in HERO_SECTIONS:
+            self._add_section_heading(options_col, section_title)
+            for _ in options:
+                self._add_option(options_col, current)
+        self._add_section_heading(options_col, "")
+        self._add_option(options_col, current)  # "None", last in HERO_OPTIONS
+
+        # Right: the preview at the main display's hero size, Done below it.
+        side_col = lv.obj(screen)
+        side_col.set_size(preview_w, lv.pct(100))
+        side_col.set_style_border_width(0, lv.PART.MAIN)
+        side_col.set_style_pad_all(0, lv.PART.MAIN)
+        side_col.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
+        side_col.remove_flag(lv.obj.FLAG.SCROLLABLE)
+        side_col.set_flex_flow(lv.FLEX_FLOW.COLUMN)
+        side_col.set_flex_align(lv.FLEX_ALIGN.SPACE_BETWEEN, lv.FLEX_ALIGN.CENTER, lv.FLEX_ALIGN.CENTER)
+
+        preview_box = lv.obj(side_col)
+        preview_box.set_size(preview_w, preview_h)
+        preview_box.set_style_border_width(0, lv.PART.MAIN)
+        preview_box.set_style_pad_all(0, lv.PART.MAIN)
+        preview_box.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
+        preview_box.remove_flag(lv.obj.FLAG.SCROLLABLE)
+        self.preview = lv.image(preview_box)
+        self._show_preview(current)
+
+        done_btn = lv.button(side_col)
+        done_btn.set_size(lv.pct(100), lv.SIZE_CONTENT)
+        done_label = lv.label(done_btn)
+        done_label.set_text("Done")
+        done_label.center()
+        done_btn.add_event_cb(lambda e: self.finish(), lv.EVENT.CLICKED, None)
+
+        # Lay out before touching focus: focusing a checkbox scrolls the list
+        # to it, and before layout that scroll lands in the wrong place.
+        screen.update_layout()
+        focusgroup = lv.group_get_default()
+        if focusgroup:
+            for cb in self.checkboxes:
+                focusgroup.add_obj(cb)
+            focusgroup.add_obj(done_btn)
+            if self.active_index >= 0:
+                lv.group_focus_obj(self.checkboxes[self.active_index])
+
+        # Open with the current choice in view, even far down the list; the
+        # first option opens at the top, title included.
+        if self.active_index > 0:
+            self.checkboxes[self.active_index].scroll_to_view(False)
+        else:
+            options_col.scroll_to_y(0, False)
+
+        self.setContentView(screen)
+
+    def _add_section_heading(self, parent, text):
+        heading = lv.label(parent)
+        heading.set_text(text)
+        heading.set_style_text_opa(lv.OPA._70, lv.PART.MAIN)
+        heading.set_style_pad_top(6, lv.PART.MAIN)
+
+    def _add_option(self, parent, current):
+        idx = len(self.checkboxes)
+        label_text, value = HERO_OPTIONS[idx]
+        cb = lv.checkbox(parent)
+        cb.set_text(label_text)
+        cb.set_width(lv.pct(100))
+        cb.add_style(self._radio_style, lv.PART.INDICATOR)
+        cb.add_style(self._radio_checked_style, lv.PART.INDICATOR | lv.STATE.CHECKED)
+        cb.add_event_cb(lambda e, i=idx: self._choose(i), lv.EVENT.VALUE_CHANGED, None)
+        if value == current:
+            cb.add_state(lv.STATE.CHECKED)
+            self.active_index = idx
+        self.checkboxes.append(cb)
+
+    def _show_preview(self, value):
+        if value == "none":
+            self.preview.add_flag(lv.obj.FLAG.HIDDEN)
+            return
+        src, zoom = _resolve_hero_src(DisplayWallet.ICON_PATH, value, self._factor,
+                                      DisplayWallet._asset_exists)
+        self.preview.set_src(src)
+        # Same pivot/scale handling as DisplayWallet._update_hero_image.
+        self.preview.set_pivot(*_hero_pivot(self._factor, zoom))
+        self.preview.set_scale(zoom)
+        self.preview.center()
+        self.preview.remove_flag(lv.obj.FLAG.HIDDEN)
+
+    def _choose(self, idx):
+        # Keep exactly one radio checked. Re-tapping the active one keeps it
+        # checked (a checkbox would otherwise toggle off).
+        if self.active_index >= 0 and self.active_index != idx:
+            self.checkboxes[self.active_index].remove_state(lv.STATE.CHECKED)
+        self.checkboxes[idx].add_state(lv.STATE.CHECKED)
+        self.active_index = idx
+
+        label_text, new_value = HERO_OPTIONS[idx]
+        self._show_preview(new_value)
+        old_value = self.prefs.get_string(self._key, "lightningpiggy")
+        if new_value == old_value:
+            return
+        editor = self.prefs.edit()
+        editor.put_string(self._key, new_value)
+        editor.commit()
+        value_label = self.setting.get("value_label")
+        if value_label:
+            value_label.set_text(label_text)
+        changed_callback = self.setting.get("changed_callback")
+        if changed_callback:
+            changed_callback(new_value)
+
 
 class DisplayWallet(Activity):
 
@@ -2271,7 +2501,8 @@ class DisplayWallet(Activity):
         # Density-aware mascot size: native 80x100 on classic screens,
         # 1.5x (120x150) on hdpi-class screens so the hero keeps its
         # intended share of a bigger panel instead of shrinking.
-        factor = _hero_density_factor(DisplayMetrics.width(), screen_h)
+        # 2x (160x200) on xhdpi-class screens.
+        factor = _hero_size_factor(DisplayMetrics.width(), screen_h)
         container_w = int(HERO_BASE_W * factor)
         container_h = int(HERO_BASE_H * factor)
         self.hero_container.set_size(container_w, container_h)
@@ -2289,7 +2520,8 @@ class DisplayWallet(Activity):
             # source image's center so the art stays centered in the
             # container. Always set both so switching hero/screen never
             # inherits a stale zoom from a previous selection.
-            self.hero_image.set_pivot(HERO_BASE_W // 2, HERO_BASE_H // 2)
+            # (With xhdpi the fallback can also be the hdpi file.)
+            self.hero_image.set_pivot(*_hero_pivot(factor, zoom))
             self.hero_image.set_scale(zoom)
             self.hero_image.center()
             self.hero_image.remove_flag(lv.obj.FLAG.HIDDEN)
@@ -2819,7 +3051,7 @@ class DisplayWallet(Activity):
         intent.putExtra("settings", settings_rows)
         self.startActivity(intent)
 
-    HERO_CYCLE = ["lightningpiggy", "lightningpiggy_love", "lightningpiggy_ff2k", "lightningpenguin", "logo", "none"]
+    HERO_CYCLE = [value for _, value in HERO_OPTIONS]
     DENOMINATION_CYCLE = ["sats", "₿ symbol", "bits", "ubtc", "mbtc", "btc"]
 
     def _is_screen_locked(self):
