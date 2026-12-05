@@ -542,21 +542,21 @@ class CustomiseSettingsActivity(SettingsActivity):
             "placeholder": self.prefs.get_string(hero_name_key) or "(none)",
             "changed_callback": callbacks.get("hero_name"),
         }
-        # Per-slot count of transactions to fetch + render. Range 1..21 via
+        # Per-slot count of transactions to fetch + render. Range 1..42 via
         # an MPOS slider (`ui: "slider"` + `min`/`max`) — visual + tappable,
         # no keyboard required. The slider widget enforces the range
         # natively; the `_on_payments_to_show_changed` callback still
         # clamps as defence-in-depth so a future change to the stored
         # value via another code path can't escape the bounds. Default 21
-        # (the slider max) shows a full screen of transactions out of the
-        # box; users who want a shorter list can dial it down. Save
+        # shows a full screen of transactions out of the box; users who
+        # want a shorter list can dial it down, and up to 42 scroll. Save
         # persists the slider's integer value as a string.
         payments_to_show_key = "payments_to_show" + s
         payments_to_show_setting = {
             "title": "Transactions Shown", "key": payments_to_show_key,
             "ui": "slider",
             "min": 1,
-            "max": 21,
+            "max": DisplayWallet.PAYMENTS_TO_SHOW_MAX,
             "default_value": "21",
             "changed_callback": callbacks.get("payments_to_show"),
         }
@@ -2380,7 +2380,7 @@ class DisplayWallet(Activity):
         self._update_hero_name()
 
     PAYMENTS_TO_SHOW_MIN = 1
-    PAYMENTS_TO_SHOW_MAX = 21
+    PAYMENTS_TO_SHOW_MAX = 42  # keep below UniqueSortedList.MAX_ITEMS (50)
     PAYMENTS_TO_SHOW_DEFAULT = 21
 
     def _payments_to_show(self):
@@ -2404,9 +2404,9 @@ class DisplayWallet(Activity):
     def _on_payments_to_show_changed(self, new_value):
         """Called when the user saves the Transactions Shown setting.
 
-        Validates the raw pref to a clamped integer 1..21, writes the
+        Validates the raw pref to a clamped integer 1..42, writes the
         normalised value back to prefs (so a "20" entered when the cap
-        is 21 sticks, and "100" gets stored as 21 — predictable for the
+        is 42 sticks, and "100" gets stored as 42 — predictable for the
         next time the user opens the setting), updates the running
         wallet's instance `PAYMENTS_TO_SHOW` (overrides the class
         default; next fetch will request the new count from the
@@ -2437,6 +2437,10 @@ class DisplayWallet(Activity):
             editor.put_string(key, str(n))
             editor.commit()
         if self.wallet:
+            # A higher limit needs a longer list than the one fetched: ask
+            # the wallet's next poll for it (see Wallet.payments_refetch_wanted).
+            if n > (getattr(self.wallet, "PAYMENTS_TO_SHOW", 0) or 0):
+                self.wallet.payments_refetch_wanted = True
             self.wallet.PAYMENTS_TO_SHOW = n
             # Instant on-screen refresh — slice the existing payment_list
             # to the new limit. UniqueSortedList.head_str(n) handles the

@@ -410,7 +410,7 @@ class OnchainWallet(Wallet):
         LightningPiggyApp#45 review.
 
         `pageSize` is capped at `self.PAYMENTS_TO_SHOW` (the user's per-slot
-        Transactions Shown setting from PR #43, default 6, max 21). Without
+        Transactions Shown setting from PR #43, default 6, max 42). Without
         the cap, Blockbook defaults to 1000 transactions per page; on
         addresses with many txs (mainnet genesis ~3000+, or the kind of
         mining-payout cluster Thomas reported with ~5000) the JSON

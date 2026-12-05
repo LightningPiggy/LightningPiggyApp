@@ -81,6 +81,14 @@ class Wallet:
     # after start() (see went_online).
     poll_success_cb = None
 
+    # Set when the user raises Transactions Shown. Wallets that refetch the
+    # payments list only when the balance changes (LNbits) would otherwise
+    # keep showing the shorter list until the next payment; with this set,
+    # the next balance poll fetches the longer list even if the balance is
+    # unchanged. Handled inside the wallet's own poll, so no fetch runs
+    # alongside it.
+    payments_refetch_wanted = False
+
     def __init__(self):
         self.last_known_balance = None
         self.payment_list = UniqueSortedList()
@@ -132,6 +140,7 @@ class Wallet:
                 self.balance_updated_cb(0)
             # optional: fetch payments once on initial connect
             if fetchPaymentsIfChanged:
+                self.payments_refetch_wanted = False
                 TaskManager.create_task(self.fetch_payments())
             return
 
@@ -145,7 +154,12 @@ class Wallet:
                 self.balance_updated_cb(sats_added)
             if fetchPaymentsIfChanged:
                 print("Refreshing payments...")
+                self.payments_refetch_wanted = False
                 TaskManager.create_task(self.fetch_payments())
+        elif fetchPaymentsIfChanged and self.payments_refetch_wanted:
+            print("Transactions Shown was raised: refreshing payments...")
+            self.payments_refetch_wanted = False
+            TaskManager.create_task(self.fetch_payments())
 
 
     def handle_new_payment(self, new_payment):
