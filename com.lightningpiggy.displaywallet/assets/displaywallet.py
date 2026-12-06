@@ -149,7 +149,7 @@ def _resolve_hero_src(icon_path, hero, factor, path_exists):
 # --- Payment sound effects ---------------------------------------------------
 # Played through the board's speaker (see _payment_sound_output) when a payment lands,
 # alongside the confetti. Value is a single device-wide pref, `payment_sound`:
-# "off" (default), one of the sounds, or "random" (any of them). WAVs live in res/sounds/;
+# "off" (default), one of the sounds, or "random" (any of them). Sound files live in res/sounds/;
 # see res/sounds/CREDITS.md for their licenses.
 # Payment animation: the confetti burst on a received payment. Device-wide
 # pref `payment_animation`: "confetti" (default) or "none". Unknown values
@@ -236,7 +236,7 @@ def _payment_sound_output(audio):
     """The audio output a payment sound plays on, or None for silence.
 
     `audio` is the AudioManager class. The output chosen in Settings > Audio
-    is used when it can play a WAV file: an i2s speaker, or a piezo buzzer
+    is used when it can play a sound file: an i2s speaker, or a piezo buzzer
     on MicroPythonOS 0.22.0 and later, which plays files on a buzzer and is
     recognised by the buzzer_gain setting its outputs gained in that same
     release. Otherwise the first i2s output is used, as before 0.22.0.
@@ -255,7 +255,7 @@ def _payment_sound_output(audio):
 
 
 def _pick_payment_sound(setting, choice=None, release=None):
-    """Map the `payment_sound` pref to a WAV filename, or None for silence.
+    """Map the `payment_sound` pref to a sound filename, or None for silence.
 
     `choice` is the picker used for "random" (defaults to random.choice);
     injected so tests can pin the outcome. Unknown values are treated as

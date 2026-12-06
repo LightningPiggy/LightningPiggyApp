@@ -1,7 +1,7 @@
 """
 Unit tests for the payment sound effect chooser.
 
-_pick_payment_sound maps the `payment_sound` pref to a WAV path: "off" (and
+_pick_payment_sound maps the `payment_sound` pref to a sound file path: "off" (and
 anything unknown) is silence, each named sound maps to its file, and
 "random" picks one of the named sounds via an injectable chooser.
 
