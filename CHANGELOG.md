@@ -1,5 +1,7 @@
 0.7.8
 =====
+- New payment sound "Biiiit... cooooin!" in Settings -> Customise -> Payment Sound: an 8.6 second shouted "Bitcoin", cleaned of wind noise. Credited in res/sounds/CREDITS.md
+- Payment sounds are now MP3 files instead of WAV: all four take 50 KB instead of 382 KB. MP3 needs MicroPythonOS 0.22.0 or later: on older firmware, tapping a sound (or Random) in the Payment Sound picker shows a popup asking to update MicroPythonOS with the OSUpdate app and keeps the current choice, and a sound chosen earlier stays silent until the firmware is updated. Off works everywhere
 - Payment sound follows the speaker chosen in Settings > Audio. On MicroPythonOS 0.22.0 and later that includes a piezo buzzer, so boards with only a buzzer (Fri3d badges, M5Stack Fire, ODROID-GO, LilyGO T4 and others) now play the payment sound too. Older firmware keeps using the i2s speaker, as before
 - Sync nostr_service.py with com_micropythonos_nostr app (NIP-17 private chat changes only; nothing changes for Nostr Wallet Connect)
 

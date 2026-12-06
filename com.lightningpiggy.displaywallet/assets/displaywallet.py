@@ -169,14 +169,59 @@ PAYMENT_SOUND_OPTIONS = [
     ("Pig Oink", "oink"),
     ("Pig Squeal", "squeal"),
     ("Hungry Pig", "hungry"),
+    ("Biiiit... cooooin!", "bitcoin"),
     ("Random", "random"),
 ]
 _PAYMENT_SOUND_FILES = {
-    "oink": "pig_oink.wav",
-    "squeal": "pig_squeal.wav",
-    "hungry": "pig_hungry.wav",
+    "oink": "pig_oink.mp3",
+    "squeal": "pig_squeal.mp3",
+    "hungry": "pig_hungry.mp3",
+    "bitcoin": "bitcoin_shout.mp3",
 }
 _SOUND_DIR = "apps/com.lightningpiggy.displaywallet/res/sounds/"
+
+# MP3 sounds need MicroPythonOS 0.22.0 or later, the first release with an
+# MP3 decoder. On older firmware the picker asks for a firmware update
+# instead of selecting one, and Random leaves them out (with every sound an
+# MP3, Random itself then asks for the update too).
+MP3_MIN_RELEASE = (0, 22, 0)
+
+
+def _release_tuple(release):
+    """(major, minor, patch) from a release string such as "0.22.0" or
+    "0.23.1-dev". Missing or unreadable parts count as 0."""
+    parts = []
+    for part in str(release or "").split(".")[:3]:
+        digits = ""
+        for c in part:
+            if not c.isdigit():
+                break
+            digits += c
+        parts.append(int(digits) if digits else 0)
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
+def _os_release():
+    """The running MicroPythonOS release string, or None if unknown."""
+    try:
+        from mpos import BuildInfo
+        return BuildInfo.version.release
+    except Exception:
+        return None
+
+
+def _sound_playable(value, release):
+    """False for a sound this firmware cannot play: an MP3 sound before
+    MP3_MIN_RELEASE (an unknown release counts as older), or Random when
+    none of the sounds can play. Off and unknown values are always fine."""
+    if value == "random":
+        return any(_sound_playable(v, release) for v in _PAYMENT_SOUND_FILES)
+    name = _PAYMENT_SOUND_FILES.get(value)
+    if not name or not name.endswith(".mp3"):
+        return True
+    return _release_tuple(release) >= MP3_MIN_RELEASE
 
 
 def _payment_sound_label(value):
@@ -209,18 +254,27 @@ def _payment_sound_output(audio):
     return audio.find_output_by_kind("i2s")
 
 
-def _pick_payment_sound(setting, choice=None):
+def _pick_payment_sound(setting, choice=None, release=None):
     """Map the `payment_sound` pref to a WAV filename, or None for silence.
 
     `choice` is the picker used for "random" (defaults to random.choice);
     injected so tests can pin the outcome. Unknown values are treated as
     "off" so a stale/typo'd pref never crashes the payment path.
     """
+    # `release` is the MicroPythonOS release to check MP3 support against
+    # (defaults to the running one); a sound it cannot play means silence.
+    if release is None:
+        release = _os_release()
     if setting == "random":
         if choice is None:
             import random
             choice = random.choice
-        setting = choice(sorted(_PAYMENT_SOUND_FILES))
+        playable = sorted(v for v in _PAYMENT_SOUND_FILES if _sound_playable(v, release))
+        if not playable:
+            return None
+        setting = choice(playable)
+    if not _sound_playable(setting, release):
+        return None
     name = _PAYMENT_SOUND_FILES.get(setting)
     return (_SOUND_DIR + name) if name else None
 
@@ -803,6 +857,9 @@ class PaymentSoundSettingsActivity(Activity):
     Cancel/Save pair: tapping is the decision, Done just leaves.
     """
 
+    # The "update MicroPythonOS" popup while it is open (see _choose).
+    popup_modal = None
+
     def onCreate(self):
         extras = self.getIntent().extras or {}
         self.prefs = extras.get("prefs")
@@ -865,7 +922,23 @@ class PaymentSoundSettingsActivity(Activity):
 
         self.setContentView(screen)
 
+    def onPause(self, screen):
+        # The popup lives on the top layer, so it would outlive this screen.
+        self._close_popup()
+        super().onPause(screen)
+
     def _choose(self, idx):
+        label_text, new_value = PAYMENT_SOUND_OPTIONS[idx]
+        release = _os_release()
+        if not _sound_playable(new_value, release):
+            # This firmware cannot play it: keep the current choice (undo the
+            # tap's own check mark) and ask for a firmware update instead.
+            if idx == self.active_index:
+                self.checkboxes[idx].add_state(lv.STATE.CHECKED)
+            else:
+                self.checkboxes[idx].remove_state(lv.STATE.CHECKED)
+            self._show_update_popup(label_text, release)
+            return
         # Keep exactly one radio checked. Re-tapping the active one keeps it
         # checked (a checkbox would otherwise toggle off) and samples again.
         if self.active_index >= 0 and self.active_index != idx:
@@ -873,7 +946,6 @@ class PaymentSoundSettingsActivity(Activity):
         self.checkboxes[idx].add_state(lv.STATE.CHECKED)
         self.active_index = idx
 
-        label_text, new_value = PAYMENT_SOUND_OPTIONS[idx]
         editor = self.prefs.edit()
         editor.put_string("payment_sound", new_value)
         editor.commit()
@@ -885,6 +957,34 @@ class PaymentSoundSettingsActivity(Activity):
         changed_callback = self.setting.get("changed_callback")
         if changed_callback:
             changed_callback(new_value)
+
+    def _show_update_popup(self, label_text, release):
+        self._close_popup()
+        mbox = lv.msgbox()
+        mbox.set_width(DisplayMetrics.pct_of_width(75))
+        mbox.add_title("Update MicroPythonOS")
+        mbox.add_text(
+            "\"{}\" needs MicroPythonOS {} or later, and this device runs {}. "
+            "Update the firmware with the OSUpdate app to use this sound.".format(
+                label_text, ".".join(str(n) for n in MP3_MIN_RELEASE),
+                release or "an older version"))
+        ok_btn = mbox.add_footer_button("OK")
+        ok_btn.add_event_cb(self._close_popup, lv.EVENT.CLICKED, None)
+        # Boards driven by buttons need the OK button in the focus group.
+        focusgroup = lv.group_get_default()
+        if focusgroup:
+            focusgroup.add_obj(ok_btn)
+            lv.group_focus_obj(ok_btn)
+        self.popup_modal = mbox
+
+    def _close_popup(self, event=None):
+        mbox = self.popup_modal
+        self.popup_modal = None
+        if mbox:
+            try:
+                mbox.close()
+            except Exception:
+                pass
 
 class DisplayWallet(Activity):
 
