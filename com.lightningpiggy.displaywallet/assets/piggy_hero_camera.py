@@ -1,0 +1,96 @@
+# piggy_hero_camera.py: take a photo with the board's camera for a wallet's
+# hero.
+#
+# HeroCameraActivity is MicroPythonOS's camera screen (CameraActivity) with
+# its shutter button handing the frame back to the caller (setResult) instead
+# of saving a .raw file, and without QR scanning. piggy_hero_import then turns
+# the frame into the hero. Named with a piggy_ prefix because MicroPythonOS
+# apps share one module namespace.
+
+import lvgl as lv
+
+try:
+    from mpos import CameraActivity, CameraManager, SharedPreferences
+    from mpos.ui.camera_settings import CameraSettingsActivity
+except ImportError:
+    # An older MicroPythonOS without the camera screen: no photo option.
+    CameraActivity = None
+    CameraManager = None
+
+# The camera settings of this screen (resolution, brightness, flip...) are
+# kept in a file of their own in the app's data folder: CameraActivity would
+# otherwise keep them in the calling app's config.json, among the wallet
+# settings.
+CAMERA_CONFIG = "config_hero_camera.json"
+
+MSG_NO_MEMORY = ("There isn't enough free memory to keep a photo this size. "
+                 "Pick a lower resolution in the camera settings and try again.")
+
+
+def available():
+    """True if this MicroPythonOS has the camera screen and the board has a
+    camera."""
+    # Before MicroPythonOS 0.18.0 the camera screen set up its settings
+    # without _get_camera_defaults, which load_settings_cached below needs.
+    if CameraActivity is None or not hasattr(CameraActivity, "_get_camera_defaults"):
+        return False
+    try:
+        return bool(CameraManager.get_cameras())
+    except Exception:
+        return False
+
+
+class HeroCameraActivity(CameraActivity if CameraActivity is not None else object):
+    """The camera preview with one button that takes the photo. The result
+    data is {"frame", "width", "height", "cf", "rotation"}: the pixels
+    (bytes), their size and LVGL colour format, and the rotation (in tenths
+    of a degree, as LVGL takes it) that the preview applies to show them the
+    right way up."""
+
+    def onResume(self, screen):
+        super().onResume(screen)
+        # A photo, not a QR code: no QR scanning button.
+        self.qr_button.add_flag(lv.obj.FLAG.HIDDEN)
+        if not self.cam:
+            self.snap_button.add_flag(lv.obj.FLAG.HIDDEN)
+            self.status_label.set_text(self.STATUS_NO_CAMERA)
+            self.status_label_cont.remove_flag(lv.obj.FLAG.HIDDEN)
+
+    def onPause(self, screen):
+        super().onPause(screen)
+        # The camera has been let go of, and with it the last frame: the
+        # shutter waits for a new one (back from the camera settings, say).
+        self.current_cam_buffer = None
+
+    def load_settings_cached(self):
+        if not self.prefs:
+            self.prefs = SharedPreferences(
+                self.appFullName,
+                filename=CAMERA_CONFIG,
+                defaults=self._get_camera_defaults(CameraSettingsActivity.NORMAL_DEFAULTS),
+            )
+        super().load_settings_cached()
+
+    def snap_button_click(self, e):
+        frame = self.current_cam_buffer
+        dsc = self.image_dsc
+        if frame is None or dsc is None or not self.cam:
+            return
+        try:
+            # The camera reuses its buffer for the next frame: keep a copy.
+            frame = bytes(frame)
+        except MemoryError:
+            self.status_label.set_text(MSG_NO_MEMORY)
+            self.status_label_cont.remove_flag(lv.obj.FLAG.HIDDEN)
+            return
+        rotation = -10 * CameraManager.get_cameras()[0].get_rotation_degrees()
+        self.setResult(True, {
+            "frame": frame,
+            "width": self.width,
+            "height": self.height,
+            "cf": int(dsc.header.cf),
+            "rotation": rotation,
+        })
+        self.finish()
+        # finish() has handed the photo over: don't hold on to its memory.
+        self.result = None

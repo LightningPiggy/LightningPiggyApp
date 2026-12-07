@@ -5,8 +5,9 @@
 # hero box of this screen (keeping its proportions and any transparency) and
 # saves the result as an LVGL .bin image (ARGB8888) in the app's data folder.
 # The main display then shows that small file and never reads the original
-# again. Named with a piggy_ prefix because MicroPythonOS apps share one
-# module namespace.
+# again. A photo from the board's camera (piggy_hero_camera) goes through
+# import_photo(), which crops it to fill the box and needs no decode. Named
+# with a piggy_ prefix because MicroPythonOS apps share one module namespace.
 
 import gc
 import os
@@ -58,6 +59,7 @@ MSG_NO_MEMORY = ("There isn't enough free memory to read this {} x {} image "
                  "right now. Try a smaller one, or restart the device and try again.")
 MSG_NO_SPACE = "There isn't enough free storage on this device to save the image."
 MSG_SAVE_FAILED = "The image couldn't be saved ({})."
+MSG_PHOTO_UNUSABLE = "The photo couldn't be used. Try taking it again."
 
 
 class HeroImportError(Exception):
@@ -304,10 +306,26 @@ def _new_name(folder, prefix, ext):
         stamp += 1
 
 
-def _render(src, box_w, box_h):
-    """Draw `src` shrunk (or grown) to fit a box_w x box_h box, centred, into
-    an ARGB8888 buffer. Same hidden-container snapshot as FontManager's
-    _render_scaled_image_src."""
+def cover_scale(w, h, rotation, box_w, box_h):
+    """LVGL zoom (256 = 1.0x) at which a w x h photo, turned by `rotation`
+    (tenths of a degree, a multiple of 900), covers a box_w x box_h box with
+    two of the photo's pixels to spare on each side. LVGL turns and scales
+    about a whole-pixel pivot and softens the outermost pixel: covering
+    just enough left an empty row or column at the edge, several pixels
+    wide on a small photo grown to fill the box."""
+    if (rotation // 900) % 2:
+        w, h = h, w
+    w = max(w - 4, 1)
+    h = max(h - 4, 1)
+    return max((256 * box_w + w - 1) // w, (256 * box_h + h - 1) // h)
+
+
+def _render(src, box_w, box_h, photo=None):
+    """Draw `src` centred in a box_w x box_h box into an ARGB8888 buffer. A
+    picture is shrunk (or grown) to fit the box. A camera photo, `photo` =
+    (width, height, rotation), is turned the right way up and scaled to fill
+    the box, cropping what sticks out. Same hidden-container snapshot as
+    FontManager's _render_scaled_image_src."""
     import lvgl as lv
 
     container = lv.obj(lv.layer_top())
@@ -319,9 +337,18 @@ def _render(src, box_w, box_h):
         container.set_style_border_width(0, lv.PART.MAIN)
         container.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
         container.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
+        container.remove_flag(lv.obj.FLAG.SCROLLABLE)
         image.set_src(src)
-        image.set_size(box_w, box_h)
-        image.set_inner_align(lv.image.ALIGN.CONTAIN)
+        if photo is None:
+            image.set_size(box_w, box_h)
+            image.set_inner_align(lv.image.ALIGN.CONTAIN)
+        else:
+            w, h, rotation = photo
+            image.set_pivot(w // 2, h // 2)
+            image.set_rotation(rotation)
+            image.set_scale(cover_scale(w, h, rotation, box_w, box_h))
+            image.set_antialias(True)
+            image.center()
         buf = bytearray(box_w * box_h * 4)
         dsc = lv.image_dsc_t()
         lv.snapshot_take_to_buf(container, lv.COLOR_FORMAT.ARGB8888, dsc, buf, len(buf))
@@ -370,15 +397,71 @@ def import_image(src_path, slot_suffix, box_w, box_h):
         buf, stride = _render("M:" + copy, box_w, box_h)
         if not has_visible_pixels(buf):
             raise HeroImportError(MSG_UNREADABLE)
-        try:
-            with open(out, "wb") as f:
-                f.write(bin_header(box_w, box_h, stride))
-                f.write(buf)
-        except OSError as e:
-            remove_quietly(out)
-            raise HeroImportError(MSG_SAVE_FAILED.format(e))
+        _write_hero(out, box_w, box_h, stride, buf)
     finally:
         remove_quietly(copy)
+    return out
+
+
+def _write_hero(path, w, h, stride, buf):
+    try:
+        with open(path, "wb") as f:
+            f.write(bin_header(w, h, stride))
+            f.write(buf)
+    except OSError as e:
+        remove_quietly(path)
+        raise HeroImportError(MSG_SAVE_FAILED.format(e))
+
+
+def photo_bytes_per_pixel(cf):
+    """Bytes a pixel of a camera frame in LVGL colour format `cf`: RGB565
+    (byte-swapped or not) in colour, L8 in grey. None for other formats."""
+    import lvgl as lv
+
+    if cf in (lv.COLOR_FORMAT.RGB565, lv.COLOR_FORMAT.RGB565_SWAPPED):
+        return 2
+    if cf == lv.COLOR_FORMAT.L8:
+        return 1
+    return None
+
+
+def import_photo(frame, w, h, cf, rotation, slot_suffix, box_w, box_h):
+    """Turn a camera photo (HeroCameraActivity's result: `frame` pixels of
+    w x h in LVGL colour format `cf`, shown turned by `rotation`) into a
+    box_w x box_h hero for the wallet slot with this pref suffix. Returns the
+    path of the new .bin file. Raises HeroImportError with a message for the
+    user. Nothing is decoded: LVGL draws the pixels straight from memory."""
+    bpp = photo_bytes_per_pixel(cf)
+    if bpp is None or w <= 0 or h <= 0 or not frame or len(frame) < w * h * bpp:
+        raise HeroImportError(MSG_PHOTO_UNUSABLE)
+
+    folder = IMPORT_DIR
+    try:
+        _ensure_dir(folder)
+    except OSError as e:
+        raise HeroImportError(MSG_SAVE_FAILED.format(e))
+    free = _free_bytes(folder)
+    if free is not None and free < BIN_HEADER_BYTES + box_w * box_h * 4 + 16 * 1024:
+        raise HeroImportError(MSG_NO_SPACE)
+
+    import lvgl as lv
+
+    dsc = lv.image_dsc_t({
+        "header": {
+            "magic": lv.IMAGE_HEADER_MAGIC,
+            "cf": cf,
+            "w": w,
+            "h": h,
+            "stride": w * bpp,
+        },
+        "data_size": w * h * bpp,
+        "data": frame,
+    })
+    buf, stride = _render(dsc, box_w, box_h, (w, h, rotation))
+    if not has_visible_pixels(buf):
+        raise HeroImportError(MSG_PHOTO_UNUSABLE)
+    out = _new_name(folder, "hero" + slot_suffix + "_", "bin")
+    _write_hero(out, box_w, box_h, stride, buf)
     return out
 
 

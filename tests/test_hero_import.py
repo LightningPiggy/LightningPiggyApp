@@ -223,6 +223,38 @@ class TestBinHeader(unittest.TestCase):
         self.assertTrue(hi.has_visible_pixels(buf))
 
 
+class TestCoverScale(unittest.TestCase):
+    """Zoom at which a camera photo fills the hero box (256 = 1.0x)."""
+
+    def _covers(self, w, h, rotation, box_w, box_h):
+        # With two of the photo's pixels to spare on each side.
+        zoom = hi.cover_scale(w, h, rotation, box_w, box_h)
+        if (rotation // 900) % 2:
+            w, h = h, w
+        return (w - 4) * zoom >= box_w * 256 and (h - 4) * zoom >= box_h * 256
+
+    def test_square_photo_in_the_hero_box(self):
+        # 240 x 240 into 160 x 200: the height decides.
+        self.assertEqual(hi.cover_scale(240, 240, 0, 160, 200), 217)
+
+    def test_turned_photo_swaps_its_sides(self):
+        self.assertEqual(hi.cover_scale(320, 240, 0, 160, 200), 217)
+        self.assertEqual(hi.cover_scale(320, 240, 900, 160, 200), 174)
+        self.assertEqual(hi.cover_scale(320, 240, -900, 160, 200), 174)
+        self.assertEqual(hi.cover_scale(320, 240, 1800, 160, 200), 217)
+
+    def test_small_photo_is_grown_with_pixels_to_spare(self):
+        # 96 x 96 into 120 x 150: 256 * 150 / 92, rounded up.
+        self.assertEqual(hi.cover_scale(96, 96, -900, 120, 150), 418)
+
+    def test_always_covers(self):
+        for w, h in ((240, 240), (320, 240), (640, 480), (96, 96), (160, 120), (1280, 720)):
+            for rotation in (0, 900, 1800, 2700, -900):
+                for box_w, box_h in ((120, 150), (160, 200), (80, 100)):
+                    self.assertTrue(self._covers(w, h, rotation, box_w, box_h),
+                                    (w, h, rotation, box_w, box_h))
+
+
 class TestPicking(unittest.TestCase):
 
     def test_first_image_path(self):

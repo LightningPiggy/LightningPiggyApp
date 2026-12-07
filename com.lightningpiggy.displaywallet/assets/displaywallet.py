@@ -7,6 +7,7 @@ from mpos import Activity, add_focus_border, AppearanceManager, Intent, Connecti
 from confetti import Confetti
 from fullscreen_qr import FullscreenQR
 from payment import Payment
+import piggy_hero_camera
 import piggy_hero_import
 import wallet_cache
 
@@ -263,6 +264,9 @@ def _shown_hero(prefs, suffix):
 
 
 CHOOSE_IMAGE_TEXT = "Choose image..."
+TAKE_PHOTO_TEXT = "Take a photo"
+LOADING_IMAGE_TEXT = "Loading image..."
+SAVING_PHOTO_TEXT = "Saving photo..."
 # Screen loads slide for 500 ms; the import waits until this one is done.
 IMPORT_DELAY_MS = 700
 MSG_PICK_A_FILE = "Tap a PNG or JPEG file to select it, then tap Confirm."
@@ -1085,6 +1089,15 @@ class HeroImageSettingsActivity(Activity):
         self.choose_label.set_text(CHOOSE_IMAGE_TEXT)
         self.choose_label.center()
         self.choose_btn.add_event_cb(self._choose_image_file, lv.EVENT.CLICKED, None)
+        # On boards with a camera: take a photo instead.
+        self.photo_btn = None
+        self.photo_label = None
+        if piggy_hero_camera.available():
+            self.photo_btn = lv.button(options_col)
+            self.photo_label = lv.label(self.photo_btn)
+            self.photo_label.set_text(TAKE_PHOTO_TEXT)
+            self.photo_label.center()
+            self.photo_btn.add_event_cb(self._take_photo, lv.EVENT.CLICKED, None)
         self._add_section_heading(options_col, "")
         self._add_option(options_col, current, HERO_OPTIONS[-1])  # "None", last in HERO_OPTIONS
 
@@ -1119,9 +1132,11 @@ class HeroImageSettingsActivity(Activity):
         screen.update_layout()
         focusgroup = lv.group_get_default()
         if focusgroup:
-            # Screen order: the Choose button follows the "Your image" radio.
+            # Screen order: the Choose and photo buttons follow the "Your
+            # image" radio.
             split = self._custom_index + 1
-            for obj in self.checkboxes[:split] + [self.choose_btn] + self.checkboxes[split:]:
+            buttons = [self.choose_btn] + ([self.photo_btn] if self.photo_btn else [])
+            for obj in self.checkboxes[:split] + buttons + self.checkboxes[split:]:
                 focusgroup.add_obj(obj)
             focusgroup.add_obj(done_btn)
             if self.active_index >= 0:
@@ -1254,6 +1269,42 @@ class HeroImageSettingsActivity(Activity):
             self._set_importing(False)
             self._show_popup("Can't use this image", piggy_hero_import.MSG_UNREADABLE)
             return
+        self._use_new_image(new_path)
+
+    def _take_photo(self, event=None):
+        intent = Intent(activity_class=piggy_hero_camera.HeroCameraActivity)
+        self.startActivityForResult(intent, self._on_photo_taken)
+
+    def _on_photo_taken(self, result):
+        if not result or not result.get("result_code"):
+            return
+        photo = result.get("data") or {}
+        self._set_importing(True, self.photo_label, SAVING_PHOTO_TEXT)
+        # Like a picked file: start once the camera screen has slid away.
+        self._import_timer = lv.timer_create(lambda t: self._import_photo(photo), IMPORT_DELAY_MS, None)
+        self._import_timer.set_repeat_count(1)
+
+    def _import_photo(self, photo):
+        self._import_timer = None
+        box_w = int(HERO_BASE_W * self._factor)
+        box_h = int(HERO_BASE_H * self._factor)
+        try:
+            new_path = piggy_hero_import.import_photo(
+                photo.get("frame"), photo.get("width") or 0, photo.get("height") or 0,
+                photo.get("cf"), photo.get("rotation") or 0, self._suffix, box_w, box_h)
+        except piggy_hero_import.HeroImportError as e:
+            self._set_importing(False)
+            self._show_popup("Can't use this photo", str(e))
+            return
+        except Exception as e:
+            print("hero photo import failed: {}".format(e))
+            self._set_importing(False)
+            self._show_popup("Can't use this photo", piggy_hero_import.MSG_PHOTO_UNUSABLE)
+            return
+        self._use_new_image(new_path)
+
+    def _use_new_image(self, new_path):
+        """Make a newly imported image (file or photo) the slot's hero."""
         old_path = self.prefs.get_string(self._custom_key)
         editor = self.prefs.edit()
         editor.put_string(self._custom_key, new_path)
@@ -1265,13 +1316,21 @@ class HeroImageSettingsActivity(Activity):
         self._choose(self._custom_index, force=True)
         self.checkboxes[self._custom_index].scroll_to_view(False)
 
-    def _set_importing(self, importing):
+    def _set_importing(self, importing, label=None, text=LOADING_IMAGE_TEXT):
+        """Disable the Choose and photo buttons while an image is imported,
+        with `text` on the one that was used (`label`, the Choose button's by
+        default)."""
+        buttons = [(self.choose_btn, self.choose_label, CHOOSE_IMAGE_TEXT)]
+        if self.photo_btn:
+            buttons.append((self.photo_btn, self.photo_label, TAKE_PHOTO_TEXT))
+        for button, button_label, idle_text in buttons:
+            if importing:
+                button.add_state(lv.STATE.DISABLED)
+            else:
+                button_label.set_text(idle_text)
+                button.remove_state(lv.STATE.DISABLED)
         if importing:
-            self.choose_label.set_text("Loading image...")
-            self.choose_btn.add_state(lv.STATE.DISABLED)
-        else:
-            self.choose_label.set_text(CHOOSE_IMAGE_TEXT)
-            self.choose_btn.remove_state(lv.STATE.DISABLED)
+            (label or self.choose_label).set_text(text)
 
     def onPause(self, screen):
         # The popup lives on the top layer, so it would outlive this screen.
