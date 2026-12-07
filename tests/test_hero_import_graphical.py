@@ -12,6 +12,7 @@ Usage:
     MPOS_HOME=/path/to/MicroPythonOS bash tests/unittest.sh tests/test_hero_import_graphical.py
 """
 
+import json
 import os
 import sys
 import unittest
@@ -220,6 +221,34 @@ class TestImportImage(_Base):
         self.assertIsNone(hi.load_hero_image(TMP + "/missing.bin"))
         self.assertIsNone(hi.load_hero_image(_fixture("pink_circle.png")))
 
+    def test_load_without_memory_falls_back(self):
+        # Not enough free memory to read the pixels: no image, so the
+        # wallet shows its default hero, instead of an error.
+        path = self._import("photo.jpg")
+        real_open = open
+
+        class _NoRoom:
+            def __init__(self, f):
+                self._f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self._f.close()
+
+            def read(self, n=-1):
+                if n is None or n < 0:
+                    raise MemoryError
+                return self._f.read(n)
+
+        hi.open = lambda path, mode="r", *args: _NoRoom(real_open(path, mode, *args))
+        try:
+            self.assertIsNone(hi.load_hero_image(path))
+        finally:
+            hi.open = real_open
+        self.assertIsNotNone(hi.load_hero_image(path))
+
 
 class TestHeroPicker(_Base):
 
@@ -247,7 +276,8 @@ class TestHeroPicker(_Base):
         editor.commit()
         intent = Intent(activity_class=HeroImageSettingsActivity)
         intent.putExtra("prefs", self.prefs)
-        intent.putExtra("setting", {"key": key, "changed_callback": self.changes.append})
+        self.setting = {"key": key, "changed_callback": self.changes.append}
+        intent.putExtra("setting", self.setting)
         self.activity = HeroImageSettingsActivity()
         self.activity.intent = intent
         self.activity.onCreate()
@@ -294,6 +324,66 @@ class TestHeroPicker(_Base):
         self.assertTrue(self.prefs.get_string("hero_custom_2").startswith(TMP + "/hero_2_"))
         self.assertEqual(self.prefs.get_string("hero_image_2"), CUSTOM_HERO_VALUE)
         self.assertIsNone(self.prefs.get_string("hero_custom"))
+
+    def test_customise_row_shows_the_new_choice(self):
+        # The Customise screen rebuilds its rows from the setting's
+        # placeholder when it comes back from the picker.
+        act = self._open()
+        label, value = act._options[1]
+        act._choose(1)
+        self.assertEqual(self.setting["placeholder"], label)
+        self._pick([_fixture("pink_circle.png")])
+        self.assertEqual(self.setting["placeholder"], "Your image")
+
+    def _settings_on_storage(self):
+        with open(self.prefs.filepath) as f:
+            return json.load(f)
+
+    def _pick_with_full_settings_file(self, paths):
+        # The image fits, but the first write of the settings file runs out
+        # of space (and empties it, as a write opened with "w" does).
+        import mpos.shared_preferences as sp
+
+        real_open = open
+        failed = []
+
+        def full_open(path, mode="r", *args):
+            if "w" in mode and path == self.prefs.filepath and not failed:
+                failed.append(path)
+                return _FullFile(real_open(path, mode, *args))
+            return real_open(path, mode, *args)
+
+        sp.open = full_open
+        try:
+            self._pick(paths)
+        finally:
+            sp.open = real_open
+        self.assertEqual(failed, [self.prefs.filepath])
+
+    def test_full_storage_while_saving_the_settings(self):
+        # The new image is removed again, the settings are saved as they
+        # were (the old image stays the hero), and the user is told.
+        old = self._import("photo.jpg")
+        self._open(hero=CUSTOM_HERO_VALUE, custom_path=old)
+        self._pick_with_full_settings_file([_fixture("pink_circle.png")])
+        self.assertEqual(os.listdir(TMP), [old.rsplit("/", 1)[1]])
+        self.assertEqual(self.prefs.get_string("hero_custom"), old)
+        saved = self._settings_on_storage()
+        self.assertEqual((saved.get("hero_custom"), saved.get("hero_image")), (old, CUSTOM_HERO_VALUE))
+        self.assertTrue(verify_text_on_any_layer(hi.MSG_NO_SPACE))
+        self.assertTrue(verify_text_on_any_layer("Choose image..."))
+
+    def test_full_storage_on_the_first_image(self):
+        act = self._open(hero="dino")
+        self._pick_with_full_settings_file([_fixture("pink_circle.png")])
+        self.assertEqual(os.listdir(TMP), [])
+        self.assertEqual(self.prefs.get_string("hero_image"), "dino")
+        saved = self._settings_on_storage()
+        self.assertEqual((saved.get("hero_custom") or "", saved.get("hero_image")), ("", "dino"))
+        self.assertTrue(self._custom_cb().has_flag(lv.obj.FLAG.HIDDEN))
+        self.assertTrue(self._checked(act.checkboxes[act._options.index(("Lightning Dino", "dino"))]))
+        self.assertEqual(self.changes, [])
+        self.assertTrue(verify_text_on_any_layer(hi.MSG_NO_SPACE))
 
     def test_picking_again_replaces_the_old_image(self):
         self._open()

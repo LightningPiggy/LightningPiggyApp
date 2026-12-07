@@ -12,6 +12,7 @@
 # apps share one module namespace.
 
 import gc
+import json
 import os
 import struct
 import time
@@ -43,6 +44,8 @@ MEMORY_MARGIN_BYTES = 512 * 1024
 COPY_CHUNK_BYTES = 4096
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+# Channels of each PNG colour type: grey, RGB, palette, grey + alpha, RGBA.
+PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
 LV_IMAGE_HEADER_MAGIC = 0x19
 LV_COLOR_FORMAT_ARGB8888 = 0x10
 LV_COLOR_FORMAT_RGB565 = 0x12
@@ -106,6 +109,15 @@ def parse_png_header(head):
     return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
 
 
+def png_raw_bpp(head):
+    """Bytes a pixel takes in lodepng's buffers before it converts the image
+    to ARGB8888, from the PNG's bit depth and colour type (header bytes 24
+    and 25): 4 at up to 8 bits a channel, up to 8 at 16 bits a channel."""
+    if len(head) < 26:
+        return 4
+    return max(4, (PNG_CHANNELS.get(head[25], 4) * head[24] + 7) // 8)
+
+
 def read_jpeg_frame(f):
     """(marker, width, height, components) of the first frame header (SOFn)
     in a JPEG file read from just after its start marker. Skips the other
@@ -140,18 +152,19 @@ def read_jpeg_frame(f):
 
 
 def read_image_info(path):
-    """("png" or "jpeg", width, height) of an image file, read from its
-    header. Raises HeroImportError for files this device can't decode: not
+    """("png" or "jpeg", width, height, raw_bpp) of an image file, read from
+    its header; raw_bpp is the decoder's bytes a pixel (see png_raw_bpp; 3
+    for a JPEG). Raises HeroImportError for files this device can't decode: not
     a PNG or JPEG, or a progressive or otherwise unusual JPEG."""
     try:
         f = open(path, "rb")
     except OSError:
         raise HeroImportError(MSG_UNREADABLE)
     try:
-        head = f.read(24)
+        head = f.read(26)
         if head[:8] == PNG_SIGNATURE:
             w, h = parse_png_header(head)
-            return "png", w, h
+            return "png", w, h, png_raw_bpp(head)
         if head[:3] == b"\xff\xd8\xff":
             f.seek(2)
             marker, w, h, components = read_jpeg_frame(f)
@@ -161,38 +174,40 @@ def read_image_info(path):
             # colour only.
             if marker != 0xC0 or components not in (1, 3):
                 raise HeroImportError(MSG_UNREADABLE)
-            return "jpeg", w, h
+            return "jpeg", w, h, 3
     finally:
         f.close()
     raise HeroImportError(MSG_NOT_AN_IMAGE)
 
 
-def decode_bytes(fmt, w, h, file_size):
+def decode_bytes(fmt, w, h, file_size, raw_bpp=4):
     """Peak heap the import needs (see DECODE_OVERHEAD_BYTES): for a PNG the
-    whole file plus three times the decoded pixels, for a JPEG the decoded
-    pixels (TJpgDec itself needs little)."""
+    whole file, lodepng's raw scanlines and image at raw_bpp bytes a pixel
+    and its ARGB8888 output (three times the decoded pixels for an 8-bit
+    PNG), for a JPEG the decoded pixels (TJpgDec itself needs little)."""
     if fmt == "png":
-        return 3 * (w * h * 4 + h) + file_size + DECODE_OVERHEAD_BYTES
+        return (2 * raw_bpp + 4) * w * h + 3 * h + file_size + DECODE_OVERHEAD_BYTES
     return w * h * 3 + DECODE_OVERHEAD_BYTES
 
 
-def check_limits(fmt, w, h, file_size, mem_free):
+def check_limits(fmt, w, h, file_size, mem_free, raw_bpp=4):
     """Raise HeroImportError if this device can't decode the image."""
     if w <= 0 or h <= 0:
         raise HeroImportError(MSG_UNREADABLE)
     bytes_per_pixel = 4 if fmt == "png" else 3
     if w * h * bytes_per_pixel > LVGL_IMAGE_CACHE_BYTES:
         raise HeroImportError(MSG_TOO_BIG.format(w, h))
-    if decode_bytes(fmt, w, h, file_size) + MEMORY_MARGIN_BYTES > mem_free:
+    if decode_bytes(fmt, w, h, file_size, raw_bpp) + MEMORY_MARGIN_BYTES > mem_free:
         raise HeroImportError(MSG_NO_MEMORY.format(w, h))
 
 
-def decode_blocks(fmt, w, h, file_size):
+def decode_blocks(fmt, w, h, file_size, raw_bpp=4):
     """The big single allocations of the decode, held at the same time:
     each needs one contiguous free block. For a PNG the file, lodepng's raw
-    scanlines and its output; for a JPEG the decoded frame."""
+    scanlines and its image at raw_bpp bytes a pixel; for a JPEG the decoded
+    frame."""
     if fmt == "png":
-        return (file_size, w * h * 4 + h, w * h * 4)
+        return (file_size, w * h * raw_bpp + h, w * h * raw_bpp)
     return (w * h * 3,)
 
 
@@ -314,17 +329,33 @@ def _is_hero_file(name):
 
 def remove_unused_heroes(folder, keep):
     """Delete saved heroes that no wallet uses any more. `keep` holds the
-    paths the wallets' settings point to. A hero is left behind when the
-    board resets between saving it and saving the settings that point to it,
-    or when those settings couldn't be saved (a full disk)."""
+    paths the wallets' settings point to; they are matched by file name, so
+    the same file written another way ("/data/..." for "data/...") is kept.
+    A hero is left behind when the board resets between saving it and
+    saving the settings that point to it."""
+    keep_names = [p.rsplit("/", 1)[-1] for p in keep if p]
     try:
         names = os.listdir(folder)
     except OSError:
         return
     for name in names:
-        path = folder + "/" + name
-        if _is_hero_file(name) and path not in keep:
-            remove_quietly(path)
+        if _is_hero_file(name) and name not in keep_names:
+            remove_quietly(folder + "/" + name)
+
+
+def saved_to_storage(prefs, values):
+    """True if the settings file on storage holds these key: value pairs.
+    SharedPreferences.commit() only logs a write that fails (full storage),
+    and that write may have emptied the file."""
+    path = getattr(prefs, "filepath", None)
+    if not path:
+        return True
+    try:
+        with open(path) as f:
+            saved = json.load(f)
+        return all(saved.get(key) == value for key, value in values.items())
+    except Exception:
+        return False
 
 
 def _new_name(folder, prefix, ext):
@@ -400,11 +431,11 @@ def import_image(src_path, slot_suffix, box_w, box_h):
     """Turn the picture at `src_path` into a box_w x box_h hero for the
     wallet slot with this pref suffix ("" or "_2"). Returns the path of the
     new .bin file. Raises HeroImportError with a message for the user."""
-    fmt, w, h = read_image_info(src_path)
+    fmt, w, h, raw_bpp = read_image_info(src_path)
     file_size = _file_size(src_path)
     gc.collect()
-    check_limits(fmt, w, h, file_size, gc.mem_free())
-    if not heap_has_blocks(decode_blocks(fmt, w, h, file_size)):
+    check_limits(fmt, w, h, file_size, gc.mem_free(), raw_bpp)
+    if not heap_has_blocks(decode_blocks(fmt, w, h, file_size, raw_bpp)):
         raise HeroImportError(MSG_NO_MEMORY.format(w, h))
 
     folder = IMPORT_DIR
@@ -494,7 +525,7 @@ def import_photo(frame, w, h, cf, rotation, slot_suffix, box_w, box_h):
 def load_hero_image(path):
     """(image_dsc, data, width, height) for an imported hero, with the pixels
     held in RAM (keep `data` referenced while LVGL draws it), or None if the
-    file is missing or not one of ours."""
+    file is missing, not one of ours, or doesn't fit in the free memory."""
     if not path:
         return None
     try:
@@ -504,7 +535,7 @@ def load_hero_image(path):
                 return None
             w, h, stride, cf = size
             data = f.read()
-    except OSError:
+    except (OSError, MemoryError):
         return None
     if len(data) < stride * h:
         return None

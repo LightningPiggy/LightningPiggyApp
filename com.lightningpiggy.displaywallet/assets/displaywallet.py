@@ -1223,6 +1223,9 @@ class HeroImageSettingsActivity(Activity):
         value_label = self.setting.get("value_label")
         if value_label:
             value_label.set_text(label_text)
+        # The Customise screen rebuilds its rows from the placeholder when it
+        # comes back, so the row shows the new choice there too.
+        self.setting["placeholder"] = label_text
         changed_callback = self.setting.get("changed_callback")
         if changed_callback:
             changed_callback(new_value)
@@ -1310,9 +1313,24 @@ class HeroImageSettingsActivity(Activity):
     def _use_new_image(self, new_path):
         """Make a newly imported image (file or photo) the slot's hero."""
         old_path = self.prefs.get_string(self._custom_key)
+        old_hero = self.prefs.get_string(self._key, "lightningpiggy")
         editor = self.prefs.edit()
         editor.put_string(self._custom_key, new_path)
+        editor.put_string(self._key, CUSTOM_HERO_VALUE)
         editor.commit()
+        if not piggy_hero_import.saved_to_storage(
+                self.prefs, {self._custom_key: new_path, self._key: CUSTOM_HERO_VALUE}):
+            # Storage full: the image fitted but the settings didn't, and the
+            # failed write may have emptied the settings file. Give the
+            # image's space back and save the settings again as they were.
+            piggy_hero_import.remove_quietly(new_path)
+            editor = self.prefs.edit()
+            editor.put_string(self._custom_key, old_path or "")
+            editor.put_string(self._key, old_hero)
+            editor.commit()
+            self._set_importing(False)
+            self._show_popup("Not enough storage", piggy_hero_import.MSG_NO_SPACE)
+            return
         if old_path != new_path:
             piggy_hero_import.remove_quietly(old_path)
         self._set_importing(False)

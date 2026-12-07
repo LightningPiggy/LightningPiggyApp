@@ -38,8 +38,8 @@ def _fixtures():
     return hi.__file__.rsplit("/", 3)[0] + "/tests/fixtures/hero_import/"
 
 
-def _png_head(w, h):
-    ihdr = w.to_bytes(4, "big") + h.to_bytes(4, "big") + b"\x08\x06\x00\x00\x00"
+def _png_head(w, h, depth=8, colour=6):
+    ihdr = w.to_bytes(4, "big") + h.to_bytes(4, "big") + bytes([depth, colour, 0, 0, 0])
     return hi.PNG_SIGNATURE + (13).to_bytes(4, "big") + b"IHDR" + ihdr + b"\x00\x00\x00\x00"
 
 
@@ -96,22 +96,32 @@ class TestReadImageInfo(unittest.TestCase):
 
     def test_png(self):
         self.assertEqual(hi.read_image_info(self._write("a.png", _png_head(321, 654))),
-                         ("png", 321, 654))
+                         ("png", 321, 654, 4))
+
+    def test_16_bit_png(self):
+        # lodepng holds a 16-bit PNG at its own depth before converting it:
+        # 8 bytes a pixel for RGBA, 6 for RGB; grey stays within 4.
+        for colour, raw_bpp in ((6, 8), (2, 6), (0, 4), (4, 4)):
+            path = self._write("a.png", _png_head(300, 200, depth=16, colour=colour))
+            self.assertEqual(hi.read_image_info(path), ("png", 300, 200, raw_bpp), colour)
+        for colour in (0, 2, 3, 4, 6):
+            path = self._write("b.png", _png_head(300, 200, depth=8, colour=colour))
+            self.assertEqual(hi.read_image_info(path)[3], 4, colour)
 
     def test_baseline_jpeg(self):
         self.assertEqual(hi.read_image_info(self._write("a.jpg", _jpeg(w=640, h=480))),
-                         ("jpeg", 640, 480))
+                         ("jpeg", 640, 480, 3))
 
     def test_greyscale_jpeg(self):
         self.assertEqual(hi.read_image_info(self._write("a.jpg", _jpeg(components=1))),
-                         ("jpeg", 640, 480))
+                         ("jpeg", 640, 480, 3))
 
     def test_exif_thumbnail_is_skipped(self):
         # The EXIF block carries a whole thumbnail JPEG with its own frame
         # header; the size must come from the main image's.
         thumb = b"\xff\xd8" + _segment(0xC2, bytes([8, 0, 16, 0, 16, 3]) + bytes(9))
         path = self._write("a.jpg", _jpeg(w=1024, h=768, exif=b"Exif\x00\x00" + thumb + bytes(40)))
-        self.assertEqual(hi.read_image_info(path), ("jpeg", 1024, 768))
+        self.assertEqual(hi.read_image_info(path), ("jpeg", 1024, 768, 3))
 
     def test_progressive_jpeg_is_refused(self):
         self.assertEqual(self._error(self._write("a.jpg", _jpeg(sof=0xC2))), hi.MSG_PROGRESSIVE)
@@ -133,9 +143,9 @@ class TestReadImageInfo(unittest.TestCase):
 
     def test_fixture_files(self):
         d = _fixtures()
-        self.assertEqual(hi.read_image_info(d + "pink_circle.png"), ("png", 120, 150))
-        self.assertEqual(hi.read_image_info(d + "photo.jpg"), ("jpeg", 300, 200))
-        self.assertEqual(hi.read_image_info(d + "CAMERA.JPG"), ("jpeg", 300, 200))
+        self.assertEqual(hi.read_image_info(d + "pink_circle.png"), ("png", 120, 150, 4))
+        self.assertEqual(hi.read_image_info(d + "photo.jpg"), ("jpeg", 300, 200, 3))
+        self.assertEqual(hi.read_image_info(d + "CAMERA.JPG"), ("jpeg", 300, 200, 3))
         self.assertEqual(self._error(d + "photo_progressive.jpg"), hi.MSG_PROGRESSIVE)
 
 
@@ -193,6 +203,20 @@ class TestLimits(unittest.TestCase):
     def test_decode_blocks(self):
         self.assertEqual(hi.decode_blocks("jpeg", 1000, 750, 23056), (2250000,))
         self.assertEqual(hi.decode_blocks("png", 400, 500, 191564), (191564, 800500, 800000))
+        self.assertEqual(hi.decode_blocks("png", 400, 500, 191564, 8), (191564, 1600500, 1600000))
+
+    def test_16_bit_png_needs_more_memory(self):
+        # An 8-bit PNG keeps the measured estimate: the file plus three
+        # times the decoded pixels.
+        self.assertEqual(hi.decode_bytes("png", 800, 800, 1000),
+                         3 * (800 * 800 * 4 + 800) + 1000 + hi.DECODE_OVERHEAD_BYTES)
+        # At 16 bits a channel lodepng holds 8 bytes a pixel twice before
+        # its 4-byte output: refused where an 8-bit PNG of that size fits.
+        need_8 = hi.decode_bytes("png", 800, 800, 1000) + hi.MEMORY_MARGIN_BYTES
+        self.assertTrue(hi.decode_bytes("png", 800, 800, 1000, 8) >= 1000 + 16 * 800 * 800)
+        self.assertIsNone(self._error("png", 800, 800, 1000, need_8))
+        self.assertEqual(self._error("png", 800, 800, 1000, need_8, 8),
+                         hi.MSG_NO_MEMORY.format(800, 800))
 
     def test_heap_has_blocks(self):
         self.assertTrue(hi.heap_has_blocks((100000, 200000)))
@@ -321,6 +345,38 @@ class TestFiles(unittest.TestCase):
 
     def test_unused_heroes_without_the_folder(self):
         hi.remove_unused_heroes(TMP + "/missing", [])
+
+    def test_unused_heroes_kept_by_file_name(self):
+        # The same file written another way still counts as in use.
+        hi._ensure_dir(TMP)
+        for name in ("hero_1.bin", "hero_2_5.bin"):
+            open(TMP + "/" + name, "wb").close()
+        hi.remove_unused_heroes(TMP, ["/" + TMP + "/hero_1.bin", "./" + TMP + "/hero_2_5.bin"])
+        self.assertEqual(sorted(os.listdir(TMP)), ["hero_1.bin", "hero_2_5.bin"])
+
+    def test_saved_to_storage(self):
+        hi._ensure_dir(TMP)
+
+        class _Saved:
+            filepath = TMP + "/config.json"
+
+        with open(_Saved.filepath, "w") as f:
+            f.write('{"hero_custom": "a.bin", "hero_image": "custom"}')
+        self.assertTrue(hi.saved_to_storage(_Saved(), {"hero_custom": "a.bin", "hero_image": "custom"}))
+        self.assertFalse(hi.saved_to_storage(_Saved(), {"hero_custom": "b.bin"}))
+        # A write that ran out of space can leave the file empty or cut short.
+        for text in ("", '{"hero_custom": "a.b'):
+            with open(_Saved.filepath, "w") as f:
+                f.write(text)
+            self.assertFalse(hi.saved_to_storage(_Saved(), {"hero_custom": "a.bin"}), text)
+        os.remove(_Saved.filepath)
+        self.assertFalse(hi.saved_to_storage(_Saved(), {"hero_custom": "a.bin"}))
+
+        class _NoFile:
+            pass
+
+        # A MicroPythonOS without the attribute: nothing to check against.
+        self.assertTrue(hi.saved_to_storage(_NoFile(), {"hero_custom": "a.bin"}))
 
 
 class _Prefs:
