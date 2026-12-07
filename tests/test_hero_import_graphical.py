@@ -12,6 +12,7 @@ Usage:
     MPOS_HOME=/path/to/MicroPythonOS bash tests/unittest.sh tests/test_hero_import_graphical.py
 """
 
+import gc
 import json
 import os
 import sys
@@ -220,6 +221,46 @@ class TestImportImage(_Base):
         self.assertIsNone(hi.load_hero_image(None))
         self.assertIsNone(hi.load_hero_image(TMP + "/missing.bin"))
         self.assertIsNone(hi.load_hero_image(_fixture("pink_circle.png")))
+
+    def _import_with_cache_drop(self, drop):
+        orig = hi._image_cache_drop
+        hi._image_cache_drop = lambda: drop
+        try:
+            return self._import("photo.jpg")
+        finally:
+            hi._image_cache_drop = orig
+
+    def test_decoded_picture_is_dropped_from_the_cache(self):
+        # On a MicroPythonOS with lv.image.cache_drop the import frees the
+        # decoded picture straight away, by the source it was drawn from.
+        dropped = []
+        path = self._import_with_cache_drop(dropped.append)
+        self.assertEqual(len(dropped), 1)
+        self.assertTrue(dropped[0].startswith("M:" + TMP + "/import_"), dropped[0])
+        self.assertTrue(dropped[0].endswith(".jpg"), dropped[0])
+        self.assertIsNotNone(hi.load_hero_image(path))
+
+    def test_without_cache_drop_or_when_it_fails(self):
+        # Older firmware has no cache_drop; a failing one changes nothing.
+        def fails(src):
+            raise RuntimeError("no")
+
+        for drop in (None, fails):
+            path = self._import_with_cache_drop(drop)
+            self.assertIsNotNone(hi.load_hero_image(path))
+            self.assertEqual(os.listdir(TMP), [path.rsplit("/", 1)[1]])
+            os.remove(path)
+
+    def test_cache_drop_frees_the_memory(self):
+        if not hasattr(lv.image, "cache_drop"):
+            self.skipTest("this MicroPythonOS has no lv.image.cache_drop")
+        # photo.jpg decodes to 300 x 200 x 3 = 180,000 bytes.
+        self._import("photo.jpg")
+        gc.collect()
+        before = gc.mem_free()
+        self._import("photo.jpg")
+        gc.collect()
+        self.assertTrue(before - gc.mem_free() < 90000, before - gc.mem_free())
 
     def test_load_without_memory_falls_back(self):
         # Not enough free memory to read the pixels: no image, so the

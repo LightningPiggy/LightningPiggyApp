@@ -385,6 +385,28 @@ def cover_scale(w, h, rotation, box_w, box_h):
     return max((256 * box_w + w - 1) // w, (256 * box_h + h - 1) // h)
 
 
+def _image_cache_drop():
+    """LVGL's lv_image_cache_drop(src), lv.image.cache_drop in the binding,
+    or None on a MicroPythonOS release without it."""
+    import lvgl as lv
+
+    return getattr(lv.image, "cache_drop", None)
+
+
+def _forget_decoded(src):
+    """Free the decoded picture LVGL keeps in its image cache (with its
+    cached header) where the firmware can. Otherwise the cache holds that
+    memory until another image needs the room, and the next big picture
+    may not fit."""
+    drop = _image_cache_drop()
+    if drop is None:
+        return
+    try:
+        drop(src)
+    except Exception:
+        pass
+
+
 def _render(src, box_w, box_h, photo=None):
     """Draw `src` centred in a box_w x box_h box into an ARGB8888 buffer. A
     picture is shrunk (or grown) to fit the box. A camera photo, `photo` =
@@ -461,6 +483,7 @@ def import_image(src_path, slot_suffix, box_w, box_h):
             raise HeroImportError(MSG_UNREADABLE)
         _write_hero(out, box_w, box_h, stride, buf)
     finally:
+        _forget_decoded("M:" + copy)
         remove_quietly(copy)
     return out
 
