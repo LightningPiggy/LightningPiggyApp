@@ -59,6 +59,26 @@ def _close(a, b, tol=40):
     return all(abs(p - q) <= tol for p, q in zip(a, b))
 
 
+class _FullFile:
+    """A file opened on a full disk: it exists, but writing to it runs out of
+    space."""
+
+    def __init__(self, f):
+        self._f = f
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._f.close()
+
+    def write(self, data):
+        raise OSError(hi.ENOSPC)
+
+    def close(self):
+        self._f.close()
+
+
 def _snapshot(src, w, h):
     container = lv.obj(lv.layer_top())
     image = lv.image(container)
@@ -160,12 +180,13 @@ class TestImportImage(_Base):
 
     def test_full_storage_says_so(self):
         # Writing the copy or the hero runs out of space: no free-space
-        # check beforehand, the write's error says it.
+        # check beforehand, the write's error says it, and the partly
+        # written file is removed.
         real_open = open
         for full in ("/import_", "/hero_"):
             def full_open(path, mode="r", *args, full=full):
                 if "w" in mode and full in path:
-                    raise OSError(hi.ENOSPC)
+                    return _FullFile(real_open(path, mode, *args))
                 return real_open(path, mode, *args)
 
             hi.open = full_open
@@ -316,6 +337,20 @@ class TestHeroPicker(_Base):
         self.assertFalse(self._custom_cb().has_flag(lv.obj.FLAG.HIDDEN))
         self.assertTrue(self._checked(self._custom_cb()))
         self.assertIsNotNone(act._preview_image)
+
+    def test_opening_removes_heroes_no_wallet_uses(self):
+        # Left behind by a reset while saving: the next visit removes it,
+        # and keeps both wallets' own images.
+        second = self._import("photo.jpg", "_2")
+        editor = self.prefs.edit()
+        editor.put_string("hero_custom_2", second)
+        editor.commit()
+        unused = self._import("pink_circle.png")
+        first = self._import("photo.jpg")
+        self._open(hero=CUSTOM_HERO_VALUE, custom_path=first)
+        self.assertEqual(sorted(os.listdir(TMP)),
+                         sorted([first.rsplit("/", 1)[1], second.rsplit("/", 1)[1]]))
+        self.assertTrue(unused.rsplit("/", 1)[1] not in os.listdir(TMP))
 
     def test_missing_own_image_falls_back_to_piggy(self):
         act = self._open(hero=CUSTOM_HERO_VALUE, custom_path=TMP + "/gone.bin")

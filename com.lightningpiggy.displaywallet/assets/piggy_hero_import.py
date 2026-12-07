@@ -301,6 +301,32 @@ def _remove_leftover_copies(folder):
             remove_quietly(folder + "/" + name)
 
 
+def _is_hero_file(name):
+    """A hero saved by this module: hero_<n>.bin, or hero_2_<n>.bin for the
+    second wallet (see _new_name)."""
+    if not (name.startswith("hero_") and name.endswith(".bin")):
+        return False
+    stamp = name[len("hero_"):-len(".bin")]
+    if stamp.startswith("2_"):
+        stamp = stamp[2:]
+    return stamp.isdigit()
+
+
+def remove_unused_heroes(folder, keep):
+    """Delete saved heroes that no wallet uses any more. `keep` holds the
+    paths the wallets' settings point to. A hero is left behind when the
+    board resets between saving it and saving the settings that point to it,
+    or when those settings couldn't be saved (a full disk)."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        path = folder + "/" + name
+        if _is_hero_file(name) and path not in keep:
+            remove_quietly(path)
+
+
 def _new_name(folder, prefix, ext):
     # LVGL caches image headers and decoded images by file name for the
     # whole boot, so a file name is never reused within a boot.

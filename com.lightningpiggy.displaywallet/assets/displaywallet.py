@@ -1035,6 +1035,10 @@ class HeroImageSettingsActivity(Activity):
         self.popup_modal = None
         self._import_timer = None
         self._preview_image = None
+        # Saved heroes neither wallet points to (a reset while saving, say).
+        piggy_hero_import.remove_unused_heroes(
+            piggy_hero_import.IMPORT_DIR,
+            [self.prefs.get_string(CUSTOM_HERO_KEY + s) for s in ("", "_2")])
         # The imported file may be gone: then the slot shows the default hero.
         current = _shown_hero(self.prefs, self._suffix)
         has_custom = self._custom_image_path() is not None

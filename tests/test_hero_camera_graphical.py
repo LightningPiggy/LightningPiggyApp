@@ -68,6 +68,26 @@ def _files(path):
         return []
 
 
+class _FullFile:
+    """A file opened on a full disk: it exists, but writing to it runs out of
+    space."""
+
+    def __init__(self, f):
+        self._f = f
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self._f.close()
+
+    def write(self, data):
+        raise OSError(hi.ENOSPC)
+
+    def close(self):
+        self._f.close()
+
+
 def _pixels(path):
     """(w, h, stride, pixels) of a saved hero, the pixels as ARGB8888 (a
     photo's RGB565 is widened, fully opaque)."""
@@ -246,7 +266,7 @@ class TestImportPhoto(_Base):
 
         def full_open(path, mode="r", *args):
             if "w" in mode and "/hero_" in path:
-                raise OSError(hi.ENOSPC)
+                return _FullFile(real_open(path, mode, *args))
             return real_open(path, mode, *args)
 
         hi.open = full_open
@@ -471,6 +491,16 @@ class TestHeroCameraActivity(_Base):
         wait_for_render(iterations=50)
         self.assertEqual(len(self.results), 1)
         self.assertEqual(self.results[0]["data"]["frame"], self.FRAME)
+
+    def test_shutter_ignores_an_empty_frame(self):
+        # A camera that hands over an empty buffer: the shutter does nothing
+        # rather than closing the camera on a photo that can't be used.
+        self._add_camera()
+        act = self._open()
+        act.current_cam_buffer = memoryview(b"")
+        act.snap_button_click(None)
+        self.assertEqual(self.results, [])
+        self.assertEqual(hc._frozen, [])
 
     def test_preview_without_qr_scanning(self):
         self._add_camera()

@@ -18,9 +18,8 @@ except ImportError:
     CameraManager = None
 
 # The camera settings of this screen (resolution, brightness, flip...) are
-# kept in a file of their own in the app's data folder: CameraActivity would
-# otherwise keep them in the calling app's config.json, among the wallet
-# settings.
+# kept in a file of their own beside the app's config.json: CameraActivity
+# would otherwise keep them in config.json itself, among the wallet settings.
 CAMERA_CONFIG = "config_hero_camera.json"
 
 MSG_NO_MEMORY = ("There isn't enough free memory to keep a photo this size. "
@@ -78,7 +77,7 @@ class HeroCameraActivity(CameraActivity if CameraActivity is not None else objec
     def snap_button_click(self, e):
         frame = self.current_cam_buffer
         dsc = self.image_dsc
-        if frame is None or dsc is None or not self.cam:
+        if frame is None or len(frame) == 0 or dsc is None or not self.cam:
             return
         try:
             # The camera reuses its buffer for the next frame: keep a copy.

@@ -308,6 +308,20 @@ class TestFiles(unittest.TestCase):
         hi._remove_leftover_copies(TMP)
         self.assertEqual(os.listdir(TMP), ["hero_3.bin"])
 
+    def test_unused_heroes_are_removed(self):
+        hi._ensure_dir(TMP)
+        names = ("hero_1.bin", "hero_2_5.bin", "hero_99.bin", "hero_2_77.bin",
+                 "hero_x.bin", "hero_1.png", "other.bin", "import_1.jpg")
+        for name in names:
+            open(TMP + "/" + name, "wb").close()
+        hi.remove_unused_heroes(TMP, [TMP + "/hero_1.bin", TMP + "/hero_2_5.bin", None, ""])
+        self.assertEqual(sorted(os.listdir(TMP)),
+                         ["hero_1.bin", "hero_1.png", "hero_2_5.bin", "hero_x.bin",
+                          "import_1.jpg", "other.bin"])
+
+    def test_unused_heroes_without_the_folder(self):
+        hi.remove_unused_heroes(TMP + "/missing", [])
+
 
 class _Prefs:
     def __init__(self, values):
