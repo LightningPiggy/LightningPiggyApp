@@ -209,12 +209,20 @@ class TestBinHeader(unittest.TestCase):
         self.assertEqual(len(head), hi.BIN_HEADER_BYTES)
         self.assertEqual(head[0], 0x19)  # LV_IMAGE_HEADER_MAGIC
         self.assertEqual(head[1], 0x10)  # LV_COLOR_FORMAT_ARGB8888
-        self.assertEqual(hi.parse_bin_header(head), (160, 200, 640))
+        self.assertEqual(hi.parse_bin_header(head), (160, 200, 640, 0x10))
+
+    def test_round_trip_rgb565(self):
+        # A camera photo: no transparency, two bytes a pixel.
+        head = hi.bin_header(160, 200, 320, hi.LV_COLOR_FORMAT_RGB565)
+        self.assertEqual(head[1], 0x12)  # LV_COLOR_FORMAT_RGB565
+        self.assertEqual(hi.parse_bin_header(head), (160, 200, 320, 0x12))
 
     def test_rejects_other_files(self):
         self.assertIsNone(hi.parse_bin_header(b""))
         self.assertIsNone(hi.parse_bin_header(_png_head(10, 10)))
         self.assertIsNone(hi.parse_bin_header(hi.bin_header(160, 200, 600)))  # stride < 4 * w
+        self.assertIsNone(hi.parse_bin_header(hi.bin_header(160, 200, 300, hi.LV_COLOR_FORMAT_RGB565)))
+        self.assertIsNone(hi.parse_bin_header(hi.bin_header(160, 200, 480, 0x0F)))  # RGB888
 
     def test_visible_pixels(self):
         buf = bytearray(4 * 10)

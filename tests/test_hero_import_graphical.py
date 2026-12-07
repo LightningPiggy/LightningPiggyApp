@@ -158,6 +158,23 @@ class TestImportImage(_Base):
         finally:
             hi.heap_has_blocks = orig
 
+    def test_full_storage_says_so(self):
+        # Writing the copy or the hero runs out of space: no free-space
+        # check beforehand, the write's error says it.
+        real_open = open
+        for full in ("/import_", "/hero_"):
+            def full_open(path, mode="r", *args, full=full):
+                if "w" in mode and full in path:
+                    raise OSError(hi.ENOSPC)
+                return real_open(path, mode, *args)
+
+            hi.open = full_open
+            try:
+                self.assertEqual(self._error("photo.jpg"), hi.MSG_NO_SPACE, full)
+            finally:
+                hi.open = real_open
+            self.assertEqual(os.listdir(TMP), [], full)
+
     def test_no_copies_left_behind(self):
         path = self._import("photo.jpg")
         self.assertEqual(os.listdir(TMP), [path.rsplit("/", 1)[1]])

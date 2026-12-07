@@ -6,8 +6,10 @@
 # saves the result as an LVGL .bin image (ARGB8888) in the app's data folder.
 # The main display then shows that small file and never reads the original
 # again. A photo from the board's camera (piggy_hero_camera) goes through
-# import_photo(), which crops it to fill the box and needs no decode. Named
-# with a piggy_ prefix because MicroPythonOS apps share one module namespace.
+# import_photo(), which crops it to fill the box, needs no decode and saves
+# it as RGB565: a photo has no transparency, and half the bytes is half the
+# time writing to flash. Named with a piggy_ prefix because MicroPythonOS
+# apps share one module namespace.
 
 import gc
 import os
@@ -43,8 +45,13 @@ COPY_CHUNK_BYTES = 4096
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 LV_IMAGE_HEADER_MAGIC = 0x19
 LV_COLOR_FORMAT_ARGB8888 = 0x10
+LV_COLOR_FORMAT_RGB565 = 0x12
+BIN_BYTES_PER_PIXEL = {LV_COLOR_FORMAT_ARGB8888: 4, LV_COLOR_FORMAT_RGB565: 2}
 BIN_HEADER_FORMAT = "<BBHHHHH"  # magic, cf, flags, w, h, stride, reserved
 BIN_HEADER_BYTES = 12
+# errno.ENOSPC ("no space left"), which not every MicroPython build's errno
+# module has.
+ENOSPC = 28
 
 # What the user reads when a picture can't be used.
 MSG_NOT_AN_IMAGE = ("This file isn't a PNG or JPEG image. "
@@ -206,23 +213,23 @@ def heap_has_blocks(sizes):
         gc.collect()
 
 
-def bin_header(w, h, stride):
-    """LVGL 9 image header (lv_image_header_t) of an ARGB8888 image."""
-    return struct.pack(BIN_HEADER_FORMAT, LV_IMAGE_HEADER_MAGIC,
-                       LV_COLOR_FORMAT_ARGB8888, 0, w, h, stride, 0)
+def bin_header(w, h, stride, cf=LV_COLOR_FORMAT_ARGB8888):
+    """LVGL 9 image header (lv_image_header_t) of an image in colour format
+    `cf`: ARGB8888 (pictures) or RGB565 (photos)."""
+    return struct.pack(BIN_HEADER_FORMAT, LV_IMAGE_HEADER_MAGIC, cf, 0, w, h, stride, 0)
 
 
 def parse_bin_header(head):
-    """(width, height, stride) of an ARGB8888 .bin image this module wrote,
-    or None."""
+    """(width, height, stride, colour format) of an ARGB8888 or RGB565 .bin
+    image this module wrote, or None."""
     if len(head) < BIN_HEADER_BYTES:
         return None
     magic, cf, _, w, h, stride, _ = struct.unpack(BIN_HEADER_FORMAT, head[:BIN_HEADER_BYTES])
-    if magic != LV_IMAGE_HEADER_MAGIC or cf != LV_COLOR_FORMAT_ARGB8888:
+    if magic != LV_IMAGE_HEADER_MAGIC or cf not in BIN_BYTES_PER_PIXEL:
         return None
-    if w <= 0 or h <= 0 or stride < w * 4:
+    if w <= 0 or h <= 0 or stride < w * BIN_BYTES_PER_PIXEL[cf]:
         return None
-    return w, h, stride
+    return w, h, stride, cf
 
 
 def has_visible_pixels(buf):
@@ -256,12 +263,13 @@ def _ensure_dir(path):
             os.mkdir(built)
 
 
-def _free_bytes(path):
-    try:
-        st = os.statvfs(path)
-        return st[0] * st[4]
-    except (OSError, AttributeError):
-        return None
+def _save_error(e):
+    """The HeroImportError for an OSError while saving. There is no check of
+    the free space beforehand: statvfs() takes about 1.5 s on a board's
+    littlefs, longer than the write."""
+    if e.args and e.args[0] == ENOSPC:
+        return HeroImportError(MSG_NO_SPACE)
+    return HeroImportError(MSG_SAVE_FAILED.format(e))
 
 
 def _file_size(path):
@@ -324,8 +332,8 @@ def _render(src, box_w, box_h, photo=None):
     """Draw `src` centred in a box_w x box_h box into an ARGB8888 buffer. A
     picture is shrunk (or grown) to fit the box. A camera photo, `photo` =
     (width, height, rotation), is turned the right way up and scaled to fill
-    the box, cropping what sticks out. Same hidden-container snapshot as
-    FontManager's _render_scaled_image_src."""
+    the box, cropping what sticks out, into an RGB565 buffer. Same
+    hidden-container snapshot as FontManager's _render_scaled_image_src."""
     import lvgl as lv
 
     container = lv.obj(lv.layer_top())
@@ -349,9 +357,10 @@ def _render(src, box_w, box_h, photo=None):
             image.set_scale(cover_scale(w, h, rotation, box_w, box_h))
             image.set_antialias(True)
             image.center()
-        buf = bytearray(box_w * box_h * 4)
+        cf = lv.COLOR_FORMAT.ARGB8888 if photo is None else lv.COLOR_FORMAT.RGB565
+        buf = bytearray(box_w * box_h * (4 if photo is None else 2))
         dsc = lv.image_dsc_t()
-        lv.snapshot_take_to_buf(container, lv.COLOR_FORMAT.ARGB8888, dsc, buf, len(buf))
+        lv.snapshot_take_to_buf(container, cf, dsc, buf, len(buf))
         w, h, stride = int(dsc.header.w), int(dsc.header.h), int(dsc.header.stride)
         if w != box_w or h != box_h or stride * h > len(buf):
             raise HeroImportError(MSG_UNREADABLE)
@@ -378,10 +387,6 @@ def import_image(src_path, slot_suffix, box_w, box_h):
     except OSError as e:
         raise HeroImportError(MSG_SAVE_FAILED.format(e))
     _remove_leftover_copies(folder)
-    out_bytes = BIN_HEADER_BYTES + box_w * box_h * 4
-    free = _free_bytes(folder)
-    if free is not None and free < file_size + out_bytes + 16 * 1024:
-        raise HeroImportError(MSG_NO_SPACE)
 
     # Decode a fresh copy: LVGL's decoders want a lower-case extension
     # ("photo.JPG" doesn't open), and LVGL caches images by file name, so a
@@ -393,7 +398,7 @@ def import_image(src_path, slot_suffix, box_w, box_h):
         try:
             _copy(src_path, copy)
         except OSError as e:
-            raise HeroImportError(MSG_SAVE_FAILED.format(e))
+            raise _save_error(e)
         buf, stride = _render("M:" + copy, box_w, box_h)
         if not has_visible_pixels(buf):
             raise HeroImportError(MSG_UNREADABLE)
@@ -403,14 +408,14 @@ def import_image(src_path, slot_suffix, box_w, box_h):
     return out
 
 
-def _write_hero(path, w, h, stride, buf):
+def _write_hero(path, w, h, stride, buf, cf=LV_COLOR_FORMAT_ARGB8888):
     try:
         with open(path, "wb") as f:
-            f.write(bin_header(w, h, stride))
+            f.write(bin_header(w, h, stride, cf))
             f.write(buf)
     except OSError as e:
         remove_quietly(path)
-        raise HeroImportError(MSG_SAVE_FAILED.format(e))
+        raise _save_error(e)
 
 
 def photo_bytes_per_pixel(cf):
@@ -440,9 +445,6 @@ def import_photo(frame, w, h, cf, rotation, slot_suffix, box_w, box_h):
         _ensure_dir(folder)
     except OSError as e:
         raise HeroImportError(MSG_SAVE_FAILED.format(e))
-    free = _free_bytes(folder)
-    if free is not None and free < BIN_HEADER_BYTES + box_w * box_h * 4 + 16 * 1024:
-        raise HeroImportError(MSG_NO_SPACE)
 
     import lvgl as lv
 
@@ -458,10 +460,8 @@ def import_photo(frame, w, h, cf, rotation, slot_suffix, box_w, box_h):
         "data": frame,
     })
     buf, stride = _render(dsc, box_w, box_h, (w, h, rotation))
-    if not has_visible_pixels(buf):
-        raise HeroImportError(MSG_PHOTO_UNUSABLE)
     out = _new_name(folder, "hero" + slot_suffix + "_", "bin")
-    _write_hero(out, box_w, box_h, stride, buf)
+    _write_hero(out, box_w, box_h, stride, buf, LV_COLOR_FORMAT_RGB565)
     return out
 
 
@@ -476,7 +476,7 @@ def load_hero_image(path):
             size = parse_bin_header(f.read(BIN_HEADER_BYTES))
             if size is None:
                 return None
-            w, h, stride = size
+            w, h, stride, cf = size
             data = f.read()
     except OSError:
         return None
@@ -486,7 +486,7 @@ def load_hero_image(path):
     dsc = lv.image_dsc_t({
         "header": {
             "magic": lv.IMAGE_HEADER_MAGIC,
-            "cf": lv.COLOR_FORMAT.ARGB8888,
+            "cf": cf,
             "w": w,
             "h": h,
             "stride": stride,

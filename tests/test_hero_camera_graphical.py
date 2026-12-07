@@ -69,9 +69,25 @@ def _files(path):
 
 
 def _pixels(path):
+    """(w, h, stride, pixels) of a saved hero, the pixels as ARGB8888 (a
+    photo's RGB565 is widened, fully opaque)."""
     with open(path, "rb") as f:
-        w, h, stride = hi.parse_bin_header(f.read(hi.BIN_HEADER_BYTES))
-        return w, h, stride, f.read()
+        w, h, stride, cf = hi.parse_bin_header(f.read(hi.BIN_HEADER_BYTES))
+        data = f.read()
+    if cf != hi.LV_COLOR_FORMAT_RGB565:
+        return w, h, stride, data
+    out = bytearray(w * h * 4)
+    for y in range(h):
+        for x in range(w):
+            i = y * stride + x * 2
+            v = data[i] | (data[i + 1] << 8)
+            r, g, b = (v >> 11) & 0x1F, (v >> 5) & 0x3F, v & 0x1F
+            o = (y * w + x) * 4
+            out[o] = (b << 3) | (b >> 2)
+            out[o + 1] = (g << 2) | (g >> 4)
+            out[o + 2] = (r << 3) | (r >> 2)
+            out[o + 3] = 255
+    return w, h, w * 4, bytes(out)
 
 
 def _pixel(data, stride, x, y):
@@ -84,13 +100,18 @@ def _close(a, b, tol=40):
     return all(abs(p - q) <= tol for p, q in zip(a, b))
 
 
-def _see_through_at_edge(data, stride, w, h, band=3):
+def _uncovered_at_edge(data, stride, w, h, least_sum, band=3):
     """(x, y) of the first pixel in the outer `band` rows and columns of a
-    w x h ARGB8888 image that isn't fully opaque, or None."""
+    w x h ARGB8888 image that the photo doesn't cover, or None. Uncovered
+    pixels are see-through (a picture) or black (a photo's RGB565 has no
+    transparency), and half covered ones darker than the photo: so a pixel
+    counts as uncovered if it isn't opaque or its R + G + B is below
+    `least_sum`."""
     sides = tuple(range(band)) + tuple(range(w - band, w))
     for y in range(h):
         for x in (range(w) if y < band or y >= h - band else sides):
-            if data[y * stride + x * 4 + 3] != 255:
+            i = y * stride + x * 4
+            if data[i + 3] != 255 or data[i] + data[i + 1] + data[i + 2] < least_sum:
                 return x, y
     return None
 
@@ -129,9 +150,10 @@ class _Base(unittest.TestCase):
 
 class TestImportPhoto(_Base):
 
-    def _assert_fills_the_box(self, data, stride, w=W, h=H):
-        where = _see_through_at_edge(data, stride, w, h)
-        self.assertTrue(where is None, "see-through at %s" % (where,))
+    def _assert_fills_the_box(self, data, stride, w=W, h=H, least_sum=215):
+        # Red and blue photos: R + G + B about 255, half that if half covered.
+        where = _uncovered_at_edge(data, stride, w, h, least_sum)
+        self.assertTrue(where is None, "uncovered at %s" % (where,))
         self.assertEqual(_pixel(data, stride, w // 2, h // 2)[3], 255)
 
     def test_every_camera_resolution_fills_every_hero_box(self):
@@ -142,15 +164,15 @@ class TestImportPhoto(_Base):
 
         for _, value in CameraSettingsActivity.RESOLUTIONS:
             w, h = [int(n) for n in value.split("x")]
-            frame = bytes(w * h * 2)
+            frame = b"\xff\xff" * (w * h)  # white
             for rotation in (0, 900, -900, 1800):
                 for box_w, box_h in ((80, 100), (120, 150), (160, 200)):
                     path = hi.import_photo(frame, w, h, lv.COLOR_FORMAT.RGB565, rotation,
                                            "", box_w, box_h)
                     _, _, stride, data = _pixels(path)
                     os.remove(path)
-                    where = _see_through_at_edge(data, stride, box_w, box_h)
-                    self.assertTrue(where is None, "%dx%d turned %d in %dx%d: see-through at %s"
+                    where = _uncovered_at_edge(data, stride, box_w, box_h, 600)
+                    self.assertTrue(where is None, "%dx%d turned %d in %dx%d: uncovered at %s"
                                     % (w, h, rotation, box_w, box_h, where))
 
     def test_photo_fills_the_box_the_right_way_up(self):
@@ -185,7 +207,7 @@ class TestImportPhoto(_Base):
         photo = {"frame": bytes([128]) * (240 * 240), "width": 240, "height": 240,
                  "cf": lv.COLOR_FORMAT.L8, "rotation": 0}
         _, _, stride, data = _pixels(self._import(photo))
-        self._assert_fills_the_box(data, stride)
+        self._assert_fills_the_box(data, stride, least_sum=300)
         self.assertTrue(_close(_pixel(data, stride, W // 2, H // 2)[:3], (128, 128, 128)))
 
     def test_short_frame_is_refused(self):
@@ -209,6 +231,30 @@ class TestImportPhoto(_Base):
         image = hi.load_hero_image(self._import(_photo()))
         self.assertTrue(image is not None)
         self.assertEqual(image[2:], (W, H))
+        self.assertEqual(int(image[0].header.cf), lv.COLOR_FORMAT.RGB565)
+
+    def test_photo_is_saved_as_rgb565(self):
+        # Half the bytes of ARGB8888: half the time writing to flash.
+        path = self._import(_photo())
+        with open(path, "rb") as f:
+            head = f.read(hi.BIN_HEADER_BYTES)
+        self.assertEqual(hi.parse_bin_header(head), (W, H, W * 2, hi.LV_COLOR_FORMAT_RGB565))
+        self.assertEqual(os.stat(path)[6], hi.BIN_HEADER_BYTES + W * H * 2)
+
+    def test_full_storage_says_so(self):
+        real_open = open
+
+        def full_open(path, mode="r", *args):
+            if "w" in mode and "/hero_" in path:
+                raise OSError(hi.ENOSPC)
+            return real_open(path, mode, *args)
+
+        hi.open = full_open
+        try:
+            self.assertEqual(self._error(_photo()), hi.MSG_NO_SPACE)
+        finally:
+            hi.open = real_open
+        self.assertEqual(_files(TMP), [])
 
 
 class TestPhotoInPicker(_Base):
@@ -459,6 +505,25 @@ class TestHeroCameraActivity(_Base):
         # And the picker can use it.
         path = self._import(photo)
         self.assertTrue(hi.load_hero_image(path) is not None)
+
+    def test_photo_stays_on_the_closing_screen(self):
+        # MicroPythonOS empties the camera screen as it closes and shows it
+        # while the picker slides in over it: the photo stays in the
+        # preview's place until the screen is deleted.
+        self._add_camera(rotation_degrees=-90)
+        act = self._open()
+        preview = act.image
+        where = (preview.get_x(), preview.get_y(), preview.get_width(), preview.get_height(),
+                 preview.get_scale(), preview.get_rotation())
+        act.snap_button_click(None)
+        self.assertEqual(act.main_screen.get_child_count(), 1)
+        frozen = act.main_screen.get_child(0)
+        self.assertEqual((frozen.get_x(), frozen.get_y(), frozen.get_width(), frozen.get_height()),
+                         where[:4])
+        self.assertEqual(len(hc._frozen), 1)
+        self.assertTrue(hc._frozen[0][1] is self.results[0]["data"]["frame"])
+        wait_for_render(iterations=80)
+        self.assertEqual(hc._frozen, [])
 
     def test_whole_flow_from_the_picker(self):
         # As on the 3.5 inch board: its camera is mounted turned 90 degrees.
