@@ -1,0 +1,414 @@
+# piggy_hero_import.py: use a picture of the user's own as a wallet's hero.
+#
+# The user picks a PNG or JPEG from the SD card or the device's own storage.
+# import_image() copies it, has LVGL decode it once, shrinks it to fit the
+# hero box of this screen (keeping its proportions and any transparency) and
+# saves the result as an LVGL .bin image (ARGB8888) in the app's data folder.
+# The main display then shows that small file and never reads the original
+# again. Named with a piggy_ prefix because MicroPythonOS apps share one
+# module namespace.
+
+import gc
+import os
+import struct
+import time
+
+IMPORT_DIR = "data/com.lightningpiggy.displaywallet"
+
+# Where the file picker opens when the board has no SD card: the folder
+# MicroPythonOS keeps pictures in (the Image Viewer app's folder).
+IMAGES_DIR = "data/images"
+SD_CARD_DIR = "/sdcard"
+
+IMAGE_PATTERNS = (".png", ".jpg", ".jpeg")
+
+# LVGL keeps each decoded image in a cache of this many bytes
+# (MICROPY_CACHE_SIZE in lvgl_micropython's lv_conf.h) and fails to decode an
+# image that doesn't fit in it: PNGs decode to 4 bytes a pixel, JPEGs to 3.
+# A bigger picture would come out blank, so it is refused up front instead.
+LVGL_IMAGE_CACHE_BYTES = 3686400
+# LVGL allocates from the MicroPython heap, and an allocation that fails
+# inside a decode raises MemoryError through LVGL's C code, which resets the
+# board. So an image is only decoded when the heap clearly has room. Peaks
+# measured on the desktop build by shrinking the free heap until the decode
+# failed: a 600x750 PNG (352 KB file) needed 6.7 MB, about three times its
+# decoded size (lodepng holds the raw scanlines and the output, and grows its
+# buffers), and a 1000x750 JPEG 3.1 MB. Both include about 0.85 MB that the
+# scaled snapshot takes whatever the image.
+DECODE_OVERHEAD_BYTES = 1024 * 1024
+MEMORY_MARGIN_BYTES = 512 * 1024
+COPY_CHUNK_BYTES = 4096
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+LV_IMAGE_HEADER_MAGIC = 0x19
+LV_COLOR_FORMAT_ARGB8888 = 0x10
+BIN_HEADER_FORMAT = "<BBHHHHH"  # magic, cf, flags, w, h, stride, reserved
+BIN_HEADER_BYTES = 12
+
+# What the user reads when a picture can't be used.
+MSG_NOT_AN_IMAGE = ("This file isn't a PNG or JPEG image. "
+                    "Lightning Piggy can use .png and .jpg files.")
+MSG_UNREADABLE = ("This image couldn't be read. It may be damaged, or saved "
+                  "in a way this device can't read. Try saving it again as a PNG.")
+MSG_PROGRESSIVE = ("This JPEG is saved as \"progressive\", which this device "
+                   "can't read. Save it as a standard JPEG or as a PNG and try again.")
+MSG_TOO_BIG = ("This image is {} x {} pixels, too big for this device to read. "
+               "Make it smaller (400 x 500 pixels is plenty) and try again.")
+MSG_NO_MEMORY = ("There isn't enough free memory to read this {} x {} image "
+                 "right now. Try a smaller one, or restart the device and try again.")
+MSG_NO_SPACE = "There isn't enough free storage on this device to save the image."
+MSG_SAVE_FAILED = "The image couldn't be saved ({})."
+
+
+class HeroImportError(Exception):
+    """A picked image can't be used; str() is the message for the user."""
+
+
+def is_image_name(path):
+    return path.lower().endswith(IMAGE_PATTERNS)
+
+
+def first_image_path(paths):
+    """The first picked file with an image extension (the picker can also
+    return folders), or None."""
+    for path in paths or ():
+        if path and not path.endswith("/") and is_image_name(path):
+            return path
+    return None
+
+
+def picker_start_dir():
+    """Open the picker on the SD card on boards that have a slot, else in the
+    folder where MicroPythonOS keeps pictures. The picker mounts the card
+    itself and falls back to a parent folder if a folder is missing."""
+    try:
+        from mpos import SDCardManager
+        if SDCardManager.get_raw() is not None:
+            return SD_CARD_DIR
+    except Exception:
+        pass
+    return IMAGES_DIR
+
+
+def parse_png_header(head):
+    """(width, height) from the first 24 bytes of a PNG file."""
+    if len(head) < 24 or head[:8] != PNG_SIGNATURE or head[12:16] != b"IHDR":
+        raise HeroImportError(MSG_UNREADABLE)
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
+def read_jpeg_frame(f):
+    """(marker, width, height, components) of the first frame header (SOFn)
+    in a JPEG file read from just after its start marker. Skips the other
+    segments, EXIF data and its thumbnail included, by their lengths."""
+    while True:
+        b = f.read(1)
+        if not b:
+            break
+        if b[0] != 0xFF:
+            raise HeroImportError(MSG_UNREADABLE)
+        marker = f.read(1)
+        while marker == b"\xff":  # fill bytes
+            marker = f.read(1)
+        if not marker:
+            break
+        m = marker[0]
+        if m == 0x01 or 0xD0 <= m <= 0xD9:  # markers without a length
+            continue
+        size = f.read(2)
+        if len(size) < 2:
+            break
+        length = (size[0] << 8) | size[1]
+        if length < 2:
+            break
+        if 0xC0 <= m <= 0xCF and m not in (0xC4, 0xC8, 0xCC):
+            frame = f.read(6)  # precision, height, width, components
+            if len(frame) < 6:
+                break
+            return m, (frame[3] << 8) | frame[4], (frame[1] << 8) | frame[2], frame[5]
+        f.seek(f.tell() + length - 2)
+    raise HeroImportError(MSG_UNREADABLE)
+
+
+def read_image_info(path):
+    """("png" or "jpeg", width, height) of an image file, read from its
+    header. Raises HeroImportError for files this device can't decode: not
+    a PNG or JPEG, or a progressive or otherwise unusual JPEG."""
+    try:
+        f = open(path, "rb")
+    except OSError:
+        raise HeroImportError(MSG_UNREADABLE)
+    try:
+        head = f.read(24)
+        if head[:8] == PNG_SIGNATURE:
+            w, h = parse_png_header(head)
+            return "png", w, h
+        if head[:3] == b"\xff\xd8\xff":
+            f.seek(2)
+            marker, w, h, components = read_jpeg_frame(f)
+            if marker == 0xC2:
+                raise HeroImportError(MSG_PROGRESSIVE)
+            # LVGL's JPEG decoder (TJpgDec) reads baseline JPEGs in grey or
+            # colour only.
+            if marker != 0xC0 or components not in (1, 3):
+                raise HeroImportError(MSG_UNREADABLE)
+            return "jpeg", w, h
+    finally:
+        f.close()
+    raise HeroImportError(MSG_NOT_AN_IMAGE)
+
+
+def decode_bytes(fmt, w, h, file_size):
+    """Peak heap the import needs (see DECODE_OVERHEAD_BYTES): for a PNG the
+    whole file plus three times the decoded pixels, for a JPEG the decoded
+    pixels (TJpgDec itself needs little)."""
+    if fmt == "png":
+        return 3 * (w * h * 4 + h) + file_size + DECODE_OVERHEAD_BYTES
+    return w * h * 3 + DECODE_OVERHEAD_BYTES
+
+
+def check_limits(fmt, w, h, file_size, mem_free):
+    """Raise HeroImportError if this device can't decode the image."""
+    if w <= 0 or h <= 0:
+        raise HeroImportError(MSG_UNREADABLE)
+    bytes_per_pixel = 4 if fmt == "png" else 3
+    if w * h * bytes_per_pixel > LVGL_IMAGE_CACHE_BYTES:
+        raise HeroImportError(MSG_TOO_BIG.format(w, h))
+    if decode_bytes(fmt, w, h, file_size) + MEMORY_MARGIN_BYTES > mem_free:
+        raise HeroImportError(MSG_NO_MEMORY.format(w, h))
+
+
+def decode_blocks(fmt, w, h, file_size):
+    """The big single allocations of the decode, held at the same time:
+    each needs one contiguous free block. For a PNG the file, lodepng's raw
+    scanlines and its output; for a JPEG the decoded frame."""
+    if fmt == "png":
+        return (file_size, w * h * 4 + h, w * h * 4)
+    return (w * h * 3,)
+
+
+def heap_has_blocks(sizes):
+    """True if the heap can hold blocks of these sizes at once. Allocates
+    them and frees them again: a fragmented heap can have enough free bytes
+    in total and still no block big enough, and running out here is an
+    ordinary MemoryError in Python instead of one inside LVGL."""
+    held = []
+    try:
+        for size in sizes:
+            held.append(bytearray(size))
+        return True
+    except MemoryError:
+        return False
+    finally:
+        held = None
+        gc.collect()
+
+
+def bin_header(w, h, stride):
+    """LVGL 9 image header (lv_image_header_t) of an ARGB8888 image."""
+    return struct.pack(BIN_HEADER_FORMAT, LV_IMAGE_HEADER_MAGIC,
+                       LV_COLOR_FORMAT_ARGB8888, 0, w, h, stride, 0)
+
+
+def parse_bin_header(head):
+    """(width, height, stride) of an ARGB8888 .bin image this module wrote,
+    or None."""
+    if len(head) < BIN_HEADER_BYTES:
+        return None
+    magic, cf, _, w, h, stride, _ = struct.unpack(BIN_HEADER_FORMAT, head[:BIN_HEADER_BYTES])
+    if magic != LV_IMAGE_HEADER_MAGIC or cf != LV_COLOR_FORMAT_ARGB8888:
+        return None
+    if w <= 0 or h <= 0 or stride < w * 4:
+        return None
+    return w, h, stride
+
+
+def has_visible_pixels(buf):
+    """True if any pixel of an ARGB8888 buffer isn't fully transparent. A
+    decode that fails in LVGL leaves the snapshot blank."""
+    for i in range(3, len(buf), 4):
+        if buf[i]:
+            return True
+    return False
+
+
+def remove_quietly(path):
+    if not path:
+        return
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _ensure_dir(path):
+    """Create a folder and any missing parents (relative or absolute path)."""
+    built = "/" if path.startswith("/") else ""
+    for part in path.split("/"):
+        if not part:
+            continue
+        built = built + part if built in ("", "/") else built + "/" + part
+        try:
+            os.stat(built)
+        except OSError:
+            os.mkdir(built)
+
+
+def _free_bytes(path):
+    try:
+        st = os.statvfs(path)
+        return st[0] * st[4]
+    except (OSError, AttributeError):
+        return None
+
+
+def _file_size(path):
+    try:
+        return os.stat(path)[6]
+    except OSError:
+        raise HeroImportError(MSG_UNREADABLE)
+
+
+def _copy(src, dst):
+    with open(src, "rb") as fin:
+        with open(dst, "wb") as fout:
+            while True:
+                chunk = fin.read(COPY_CHUNK_BYTES)
+                if not chunk:
+                    break
+                fout.write(chunk)
+
+
+def _remove_leftover_copies(folder):
+    """Delete copies left behind by an import that was cut short (a reset
+    during the decode, say)."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        if name.startswith("import_"):
+            remove_quietly(folder + "/" + name)
+
+
+def _new_name(folder, prefix, ext):
+    # LVGL caches image headers and decoded images by file name for the
+    # whole boot, so a file name is never reused within a boot.
+    stamp = time.ticks_ms()
+    while True:
+        path = "%s/%s%d.%s" % (folder, prefix, stamp, ext)
+        try:
+            os.stat(path)
+        except OSError:
+            return path
+        stamp += 1
+
+
+def _render(src, box_w, box_h):
+    """Draw `src` shrunk (or grown) to fit a box_w x box_h box, centred, into
+    an ARGB8888 buffer. Same hidden-container snapshot as FontManager's
+    _render_scaled_image_src."""
+    import lvgl as lv
+
+    container = lv.obj(lv.layer_top())
+    image = lv.image(container)
+    try:
+        container.add_flag(lv.obj.FLAG.HIDDEN)
+        container.set_size(box_w, box_h)
+        container.set_style_pad_all(0, lv.PART.MAIN)
+        container.set_style_border_width(0, lv.PART.MAIN)
+        container.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
+        container.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
+        image.set_src(src)
+        image.set_size(box_w, box_h)
+        image.set_inner_align(lv.image.ALIGN.CONTAIN)
+        buf = bytearray(box_w * box_h * 4)
+        dsc = lv.image_dsc_t()
+        lv.snapshot_take_to_buf(container, lv.COLOR_FORMAT.ARGB8888, dsc, buf, len(buf))
+        w, h, stride = int(dsc.header.w), int(dsc.header.h), int(dsc.header.stride)
+        if w != box_w or h != box_h or stride * h > len(buf):
+            raise HeroImportError(MSG_UNREADABLE)
+        return buf, stride
+    finally:
+        image.delete()
+        container.delete()
+
+
+def import_image(src_path, slot_suffix, box_w, box_h):
+    """Turn the picture at `src_path` into a box_w x box_h hero for the
+    wallet slot with this pref suffix ("" or "_2"). Returns the path of the
+    new .bin file. Raises HeroImportError with a message for the user."""
+    fmt, w, h = read_image_info(src_path)
+    file_size = _file_size(src_path)
+    gc.collect()
+    check_limits(fmt, w, h, file_size, gc.mem_free())
+    if not heap_has_blocks(decode_blocks(fmt, w, h, file_size)):
+        raise HeroImportError(MSG_NO_MEMORY.format(w, h))
+
+    folder = IMPORT_DIR
+    try:
+        _ensure_dir(folder)
+    except OSError as e:
+        raise HeroImportError(MSG_SAVE_FAILED.format(e))
+    _remove_leftover_copies(folder)
+    out_bytes = BIN_HEADER_BYTES + box_w * box_h * 4
+    free = _free_bytes(folder)
+    if free is not None and free < file_size + out_bytes + 16 * 1024:
+        raise HeroImportError(MSG_NO_SPACE)
+
+    # Decode a fresh copy: LVGL's decoders want a lower-case extension
+    # ("photo.JPG" doesn't open), and LVGL caches images by file name, so a
+    # picture edited and picked again under the same name would come back
+    # stale.
+    copy = _new_name(folder, "import_", "png" if fmt == "png" else "jpg")
+    out = _new_name(folder, "hero" + slot_suffix + "_", "bin")
+    try:
+        try:
+            _copy(src_path, copy)
+        except OSError as e:
+            raise HeroImportError(MSG_SAVE_FAILED.format(e))
+        buf, stride = _render("M:" + copy, box_w, box_h)
+        if not has_visible_pixels(buf):
+            raise HeroImportError(MSG_UNREADABLE)
+        try:
+            with open(out, "wb") as f:
+                f.write(bin_header(box_w, box_h, stride))
+                f.write(buf)
+        except OSError as e:
+            remove_quietly(out)
+            raise HeroImportError(MSG_SAVE_FAILED.format(e))
+    finally:
+        remove_quietly(copy)
+    return out
+
+
+def load_hero_image(path):
+    """(image_dsc, data, width, height) for an imported hero, with the pixels
+    held in RAM (keep `data` referenced while LVGL draws it), or None if the
+    file is missing or not one of ours."""
+    if not path:
+        return None
+    try:
+        with open(path, "rb") as f:
+            size = parse_bin_header(f.read(BIN_HEADER_BYTES))
+            if size is None:
+                return None
+            w, h, stride = size
+            data = f.read()
+    except OSError:
+        return None
+    if len(data) < stride * h:
+        return None
+    import lvgl as lv
+    dsc = lv.image_dsc_t({
+        "header": {
+            "magic": lv.IMAGE_HEADER_MAGIC,
+            "cf": lv.COLOR_FORMAT.ARGB8888,
+            "w": w,
+            "h": h,
+            "stride": stride,
+        },
+        "data_size": len(data),
+        "data": data,
+    })
+    return dsc, data, w, h

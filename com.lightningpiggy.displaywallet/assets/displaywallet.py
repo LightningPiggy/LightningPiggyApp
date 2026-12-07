@@ -7,6 +7,7 @@ from mpos import Activity, add_focus_border, AppearanceManager, Intent, Connecti
 from confetti import Confetti
 from fullscreen_qr import FullscreenQR
 from payment import Payment
+import piggy_hero_import
 import wallet_cache
 
 # Import wallet modules at the top so they're available when sys.path is restored
@@ -215,13 +216,66 @@ HERO_SECTIONS = [
 ]
 HERO_OPTIONS = [option for _, options in HERO_SECTIONS for option in options] + [("None", "none")]
 
+# A picture of the user's own, picked from the SD card or the device's
+# storage (see piggy_hero_import). The per-slot `hero_custom` pref holds the
+# path of the imported copy; `hero_image` is CUSTOM_HERO_VALUE while it shows.
+CUSTOM_HERO_VALUE = "custom"
+CUSTOM_HERO_LABEL = "Your image"
+CUSTOM_HERO_KEY = "hero_custom"
+
 
 def _hero_label(value):
     """Picker label for a stored `hero_image` value (the value itself if unknown)."""
+    if value == CUSTOM_HERO_VALUE:
+        return CUSTOM_HERO_LABEL
     for label, option_value in HERO_OPTIONS:
         if option_value == value:
             return label
     return value
+
+
+def _hero_cycle(base, has_custom):
+    """Order of tap-to-cycle on the main display: `base` (the picker's
+    order, DisplayWallet.HERO_CYCLE), with the user's own image before
+    "None" when the slot has one."""
+    cycle = list(base)
+    if has_custom:
+        cycle.insert(cycle.index("none") if "none" in cycle else len(cycle), CUSTOM_HERO_VALUE)
+    return cycle
+
+
+def _custom_hero_path(prefs, suffix):
+    """The slot's imported hero file, or None if it has none. An empty path
+    must not reach os.stat: on the ESP32 an empty path is the root folder."""
+    path = prefs.get_string(CUSTOM_HERO_KEY + suffix)
+    if path and DisplayWallet._asset_exists(path):
+        return path
+    return None
+
+
+def _shown_hero(prefs, suffix):
+    """The hero value the slot actually shows: its own image falls back to
+    the default hero once the imported file is gone."""
+    hero = prefs.get_string("hero_image" + suffix, "lightningpiggy")
+    if hero == CUSTOM_HERO_VALUE and _custom_hero_path(prefs, suffix) is None:
+        return "lightningpiggy"
+    return hero
+
+
+CHOOSE_IMAGE_TEXT = "Choose image..."
+# Screen loads slide for 500 ms; the import waits until this one is done.
+IMPORT_DELAY_MS = 700
+MSG_PICK_A_FILE = "Tap a PNG or JPEG file to select it, then tap Confirm."
+MSG_NO_FILE_PICKER = ("Choosing your own image needs a newer MicroPythonOS. "
+                      "Update the firmware with the OSUpdate app.")
+
+
+def _custom_hero_zoom(box_w, image_w):
+    """LVGL zoom (256 = 1.0x) that fits an imported hero to the hero box:
+    1.0x unless the screen's hero size changed since the import."""
+    if image_w <= 0:
+        return 256
+    return 256 * box_w // image_w
 
 
 # --- Payment sound effects ---------------------------------------------------
@@ -596,7 +650,7 @@ class CustomiseSettingsActivity(SettingsActivity):
         hero_setting = {
             "title": "Hero Image", "key": hero_key, "ui": "activity",
             "activity_class": HeroImageSettingsActivity,
-            "placeholder": _hero_label(self.prefs.get_string(hero_key, "lightningpiggy")),
+            "placeholder": _hero_label(_shown_hero(self.prefs, s)),
             "changed_callback": callbacks.get("hero_image"),
         }
         # Optional free-text label rendered below the hero image (e.g.
@@ -971,7 +1025,15 @@ class HeroImageSettingsActivity(Activity):
         self.setting = extras.get("setting") or {}
         # Slot-aware key from CustomiseSettingsActivity ("hero_image_2" for slot 2).
         self._key = self.setting.get("key") or "hero_image"
-        current = self.prefs.get_string(self._key, "lightningpiggy")
+        # The slot's own image sits under the same suffix ("hero_custom_2").
+        self._suffix = self._key[len("hero_image"):]
+        self._custom_key = CUSTOM_HERO_KEY + self._suffix
+        self.popup_modal = None
+        self._import_timer = None
+        self._preview_image = None
+        # The imported file may be gone: then the slot shows the default hero.
+        current = _shown_hero(self.prefs, self._suffix)
+        has_custom = self._custom_image_path() is not None
         self._factor = _hero_size_factor(DisplayMetrics.width(), DisplayMetrics.height())
         preview_w = int(HERO_BASE_W * self._factor)
         preview_h = int(HERO_BASE_H * self._factor)
@@ -1006,12 +1068,25 @@ class HeroImageSettingsActivity(Activity):
 
         self.active_index = -1
         self.checkboxes = []
+        self._options = []
         for section_title, options in HERO_SECTIONS:
             self._add_section_heading(options_col, section_title)
-            for _ in options:
-                self._add_option(options_col, current)
+            for option in options:
+                self._add_option(options_col, current, option)
+        # The user's own picture: a radio once one is imported, and a button
+        # that opens the file picker on the SD card or the device's storage.
+        self._add_section_heading(options_col, "Your Own")
+        self._custom_index = len(self.checkboxes)
+        self._add_option(options_col, current, (CUSTOM_HERO_LABEL, CUSTOM_HERO_VALUE))
+        if not has_custom:
+            self.checkboxes[self._custom_index].add_flag(lv.obj.FLAG.HIDDEN)
+        self.choose_btn = lv.button(options_col)
+        self.choose_label = lv.label(self.choose_btn)
+        self.choose_label.set_text(CHOOSE_IMAGE_TEXT)
+        self.choose_label.center()
+        self.choose_btn.add_event_cb(self._choose_image_file, lv.EVENT.CLICKED, None)
         self._add_section_heading(options_col, "")
-        self._add_option(options_col, current)  # "None", last in HERO_OPTIONS
+        self._add_option(options_col, current, HERO_OPTIONS[-1])  # "None", last in HERO_OPTIONS
 
         # Right: the preview at the main display's hero size, Done below it.
         side_col = lv.obj(screen)
@@ -1044,8 +1119,10 @@ class HeroImageSettingsActivity(Activity):
         screen.update_layout()
         focusgroup = lv.group_get_default()
         if focusgroup:
-            for cb in self.checkboxes:
-                focusgroup.add_obj(cb)
+            # Screen order: the Choose button follows the "Your image" radio.
+            split = self._custom_index + 1
+            for obj in self.checkboxes[:split] + [self.choose_btn] + self.checkboxes[split:]:
+                focusgroup.add_obj(obj)
             focusgroup.add_obj(done_btn)
             if self.active_index >= 0:
                 lv.group_focus_obj(self.checkboxes[self.active_index])
@@ -1065,9 +1142,9 @@ class HeroImageSettingsActivity(Activity):
         heading.set_style_text_opa(lv.OPA._70, lv.PART.MAIN)
         heading.set_style_pad_top(6, lv.PART.MAIN)
 
-    def _add_option(self, parent, current):
+    def _add_option(self, parent, current, option):
         idx = len(self.checkboxes)
-        label_text, value = HERO_OPTIONS[idx]
+        label_text, value = option
         cb = lv.checkbox(parent)
         cb.set_text(label_text)
         cb.set_width(lv.pct(100))
@@ -1078,21 +1155,36 @@ class HeroImageSettingsActivity(Activity):
             cb.add_state(lv.STATE.CHECKED)
             self.active_index = idx
         self.checkboxes.append(cb)
+        self._options.append(option)
 
     def _show_preview(self, value):
         if value == "none":
             self.preview.add_flag(lv.obj.FLAG.HIDDEN)
             return
+        if value == CUSTOM_HERO_VALUE:
+            image = piggy_hero_import.load_hero_image(self.prefs.get_string(self._custom_key))
+            if image is not None:
+                dsc, _, w, h = image
+                self.preview.set_src(dsc)
+                self.preview.set_pivot(w // 2, h // 2)
+                self.preview.set_scale(_custom_hero_zoom(int(HERO_BASE_W * self._factor), w))
+                self.preview.center()
+                self.preview.remove_flag(lv.obj.FLAG.HIDDEN)
+                # LVGL draws straight from these bytes: keep them referenced.
+                self._preview_image = image
+                return
+            value = "lightningpiggy"
         src, zoom = _resolve_hero_src(DisplayWallet.ICON_PATH, value, self._factor,
                                       DisplayWallet._asset_exists)
         self.preview.set_src(src)
+        self._preview_image = None
         # Same pivot/scale handling as DisplayWallet._update_hero_image.
         self.preview.set_pivot(*_hero_pivot(self._factor, zoom))
         self.preview.set_scale(zoom)
         self.preview.center()
         self.preview.remove_flag(lv.obj.FLAG.HIDDEN)
 
-    def _choose(self, idx):
+    def _choose(self, idx, force=False):
         # Keep exactly one radio checked. Re-tapping the active one keeps it
         # checked (a checkbox would otherwise toggle off).
         if self.active_index >= 0 and self.active_index != idx:
@@ -1100,10 +1192,11 @@ class HeroImageSettingsActivity(Activity):
         self.checkboxes[idx].add_state(lv.STATE.CHECKED)
         self.active_index = idx
 
-        label_text, new_value = HERO_OPTIONS[idx]
+        label_text, new_value = self._options[idx]
         self._show_preview(new_value)
         old_value = self.prefs.get_string(self._key, "lightningpiggy")
-        if new_value == old_value:
+        # force: a newly imported image replaces the one the slot showed.
+        if new_value == old_value and not force:
             return
         editor = self.prefs.edit()
         editor.put_string(self._key, new_value)
@@ -1115,10 +1208,111 @@ class HeroImageSettingsActivity(Activity):
         if changed_callback:
             changed_callback(new_value)
 
+    def _custom_image_path(self):
+        """The slot's imported image file, or None if it has none."""
+        return _custom_hero_path(self.prefs, self._suffix)
+
+    def _choose_image_file(self, event=None):
+        try:
+            from mpos import FileExplorerActivity
+        except ImportError:
+            self._show_popup("Update MicroPythonOS", MSG_NO_FILE_PICKER)
+            return
+        intent = Intent(activity_class=FileExplorerActivity, extras={
+            "mode": "pick",
+            "start_dir": piggy_hero_import.picker_start_dir(),
+            "path_pattern": list(piggy_hero_import.IMAGE_PATTERNS),
+        })
+        self.startActivityForResult(intent, self._on_image_file_picked)
+
+    def _on_image_file_picked(self, result):
+        if not result or not result.get("result_code"):
+            return
+        path = piggy_hero_import.first_image_path((result.get("data") or {}).get("paths"))
+        if path is None:
+            self._show_popup("Choose an image", MSG_PICK_A_FILE)
+            return
+        self._set_importing(True)
+        # The decode blocks the screen for a few seconds, so start it once
+        # this screen has finished sliding back in over the file picker
+        # (IMPORT_DELAY_MS) and shows "Loading image...".
+        self._import_timer = lv.timer_create(lambda t: self._import_image(path), IMPORT_DELAY_MS, None)
+        self._import_timer.set_repeat_count(1)
+
+    def _import_image(self, path):
+        self._import_timer = None
+        box_w = int(HERO_BASE_W * self._factor)
+        box_h = int(HERO_BASE_H * self._factor)
+        try:
+            new_path = piggy_hero_import.import_image(path, self._suffix, box_w, box_h)
+        except piggy_hero_import.HeroImportError as e:
+            self._set_importing(False)
+            self._show_popup("Can't use this image", str(e))
+            return
+        except Exception as e:
+            print("hero image import failed: {}".format(e))
+            self._set_importing(False)
+            self._show_popup("Can't use this image", piggy_hero_import.MSG_UNREADABLE)
+            return
+        old_path = self.prefs.get_string(self._custom_key)
+        editor = self.prefs.edit()
+        editor.put_string(self._custom_key, new_path)
+        editor.commit()
+        if old_path != new_path:
+            piggy_hero_import.remove_quietly(old_path)
+        self._set_importing(False)
+        self.checkboxes[self._custom_index].remove_flag(lv.obj.FLAG.HIDDEN)
+        self._choose(self._custom_index, force=True)
+        self.checkboxes[self._custom_index].scroll_to_view(False)
+
+    def _set_importing(self, importing):
+        if importing:
+            self.choose_label.set_text("Loading image...")
+            self.choose_btn.add_state(lv.STATE.DISABLED)
+        else:
+            self.choose_label.set_text(CHOOSE_IMAGE_TEXT)
+            self.choose_btn.remove_state(lv.STATE.DISABLED)
+
+    def onPause(self, screen):
+        # The popup lives on the top layer, so it would outlive this screen.
+        self._close_popup()
+        # Leaving before the import started: drop it rather than touch
+        # widgets that are going away.
+        if self._import_timer:
+            self._import_timer.delete()
+            self._import_timer = None
+            self._set_importing(False)
+        super().onPause(screen)
+
+    def _show_popup(self, title, text):
+        self._close_popup()
+        mbox = lv.msgbox()
+        mbox.set_width(DisplayMetrics.pct_of_width(75))
+        mbox.add_title(title)
+        mbox.add_text(text)
+        ok_btn = mbox.add_footer_button("OK")
+        ok_btn.add_event_cb(self._close_popup, lv.EVENT.CLICKED, None)
+        # Boards driven by buttons need the OK button in the focus group.
+        focusgroup = lv.group_get_default()
+        if focusgroup:
+            focusgroup.add_obj(ok_btn)
+            lv.group_focus_obj(ok_btn)
+        self.popup_modal = mbox
+
+    def _close_popup(self, event=None):
+        mbox = self.popup_modal
+        self.popup_modal = None
+        if mbox:
+            try:
+                mbox.close()
+            except Exception:
+                pass
+
 
 class DisplayWallet(Activity):
 
     wallet = None
+    _custom_hero = None  # the user's own hero image while it shows (load_hero_image)
     receive_qr_data = None
     destination = None
     receive_qr_pct_of_display = 30 # could be a setting
@@ -2512,10 +2706,26 @@ class DisplayWallet(Activity):
         # reaches the spec-recommended 4 modules even though the QR widget
         # is anchored near the top-right of the screen.
         self.hero_container.align_to(self.receive_qr, lv.ALIGN.OUT_BOTTOM_MID, 0, gap - 6)
-        if hero and hero != "none":
+        custom = None
+        if hero == CUSTOM_HERO_VALUE:
+            custom = piggy_hero_import.load_hero_image(self.prefs.get_string(CUSTOM_HERO_KEY + s))
+            if custom is None:
+                # The imported file is gone: show the default hero instead.
+                hero = "lightningpiggy"
+        if custom is not None:
+            dsc, _, image_w, image_h = custom
+            self.hero_image.set_src(dsc)
+            self.hero_image.set_pivot(image_w // 2, image_h // 2)
+            self.hero_image.set_scale(_custom_hero_zoom(container_w, image_w))
+            self.hero_image.center()
+            self.hero_image.remove_flag(lv.obj.FLAG.HIDDEN)
+            # LVGL draws straight from these bytes: keep them referenced.
+            self._custom_hero = custom
+        elif hero and hero != "none":
             src, zoom = _resolve_hero_src(self.ICON_PATH, hero, factor,
                                           self._asset_exists)
             self.hero_image.set_src(src)
+            self._custom_hero = None
             # zoom != 256 only on the mdpi-fallback path: scale around the
             # source image's center so the art stays centered in the
             # container. Always set both so switching hero/screen never
@@ -3066,11 +3276,13 @@ class DisplayWallet(Activity):
         _, s = self._active_slot_and_suffix()
         key = "hero_image" + s
         current = self.prefs.get_string(key, "lightningpiggy")
+        # The slot's own image joins the cycle once it has one.
+        cycle = _hero_cycle(self.HERO_CYCLE, _custom_hero_path(self.prefs, s) is not None)
         try:
-            idx = self.HERO_CYCLE.index(current)
+            idx = cycle.index(current)
         except ValueError:
             idx = 0
-        next_hero = self.HERO_CYCLE[(idx + 1) % len(self.HERO_CYCLE)]
+        next_hero = cycle[(idx + 1) % len(cycle)]
         editor = self.prefs.edit()
         editor.put_string(key, next_hero)
         editor.commit()

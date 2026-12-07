@@ -1,0 +1,416 @@
+"""
+Graphical tests for using a picture of the user's own as the hero.
+
+piggy_hero_import.import_image() has LVGL decode a PNG or JPEG, shrink it to
+the hero box and save it as a .bin image; these tests decode the small
+fixture images in tests/fixtures/hero_import/ for real. Then the Hero Image
+picker flow: the file picker's result is handed to the picker the way
+FileExplorerActivity hands it back, and the main display's hero and its
+tap-to-cycle are checked with the imported image.
+
+Usage:
+    MPOS_HOME=/path/to/MicroPythonOS bash tests/unittest.sh tests/test_hero_import_graphical.py
+"""
+
+import os
+import sys
+import unittest
+
+import lvgl as lv
+
+for _m in ("displaywallet", "piggy_hero_import"):
+    sys.modules.pop(_m, None)
+import piggy_hero_import as hi
+from displaywallet import (
+    CUSTOM_HERO_VALUE,
+    DisplayWallet,
+    HeroImageSettingsActivity,
+)
+
+from mpos import Intent, SharedPreferences
+from mpos.ui.testing import verify_text_on_any_layer, wait_for_render
+
+PREFS_NAME = "com.lightningpiggy.displaywallet.test_hero_import"
+TMP = "tmp_hero_import_graphical"
+W, H = 160, 200
+
+
+def _fixture(name):
+    return hi.__file__.rsplit("/", 3)[0] + "/tests/fixtures/hero_import/" + name
+
+
+def _rmtree(path):
+    try:
+        names = os.listdir(path)
+    except OSError:
+        return
+    for name in names:
+        os.remove(path + "/" + name)
+    os.rmdir(path)
+
+
+def _pixel(data, stride, x, y):
+    # ARGB8888 is stored B, G, R, A.
+    i = y * stride + x * 4
+    return data[i + 2], data[i + 1], data[i], data[i + 3]
+
+
+def _close(a, b, tol=40):
+    return all(abs(p - q) <= tol for p, q in zip(a, b))
+
+
+def _snapshot(src, w, h):
+    container = lv.obj(lv.layer_top())
+    image = lv.image(container)
+    try:
+        container.add_flag(lv.obj.FLAG.HIDDEN)
+        container.set_size(w, h)
+        container.set_style_pad_all(0, lv.PART.MAIN)
+        container.set_style_border_width(0, lv.PART.MAIN)
+        container.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
+        image.set_src(src)
+        image.center()
+        buf = bytearray(w * h * 4)
+        lv.snapshot_take_to_buf(container, lv.COLOR_FORMAT.ARGB8888, lv.image_dsc_t(), buf, len(buf))
+        return buf
+    finally:
+        image.delete()
+        container.delete()
+
+
+class _Base(unittest.TestCase):
+
+    def setUp(self):
+        self._orig_dir = hi.IMPORT_DIR
+        hi.IMPORT_DIR = TMP
+        _rmtree(TMP)
+        self.prefs = SharedPreferences(PREFS_NAME)
+
+    def tearDown(self):
+        hi.IMPORT_DIR = self._orig_dir
+        _rmtree(TMP)
+        editor = self.prefs.edit()
+        editor.remove_all()
+        editor.commit()
+
+    def _import(self, name, suffix=""):
+        return hi.import_image(_fixture(name), suffix, W, H)
+
+    def _error(self, name):
+        try:
+            self._import(name)
+        except hi.HeroImportError as e:
+            return str(e)
+        return None
+
+
+class TestImportImage(_Base):
+
+    def test_png_keeps_transparency(self):
+        path = self._import("pink_circle.png")
+        self.assertEqual(os.stat(path)[6], hi.BIN_HEADER_BYTES + W * H * 4)
+        _, data, w, h = hi.load_hero_image(path)
+        self.assertEqual((w, h), (W, H))
+        # 120x150 grows to fill the 160x200 box (same 4:5 shape).
+        self.assertEqual(_pixel(data, W * 4, 0, 0)[3], 0)  # clear corner
+        self.assertTrue(_close(_pixel(data, W * 4, 80, 100), (255, 200, 0, 255)))  # yellow middle
+        self.assertTrue(_close(_pixel(data, W * 4, 80, 50), (240, 120, 170, 255)))  # pink circle
+
+    def test_wide_jpeg_is_letterboxed(self):
+        path = self._import("photo.jpg")
+        _, data, w, h = hi.load_hero_image(path)
+        # 300x200 fits as 160x107, centred: clear bands above and below.
+        self.assertEqual(_pixel(data, W * 4, 80, 5)[3], 0)
+        self.assertEqual(_pixel(data, W * 4, 80, 195)[3], 0)
+        self.assertTrue(_close(_pixel(data, W * 4, 80, 100), (30, 60, 200, 255)))  # blue ellipse
+
+    def test_upper_case_extension(self):
+        # LVGL's JPEG decoder only opens lower-case .jpg names.
+        path = self._import("CAMERA.JPG")
+        self.assertIsNotNone(hi.load_hero_image(path))
+
+    def test_progressive_jpeg_is_refused(self):
+        self.assertEqual(self._error("photo_progressive.jpg"), hi.MSG_PROGRESSIVE)
+        self.assertFalse(TMP in os.listdir())  # refused before anything is written
+
+    def test_decode_failure_leaves_no_copy(self):
+        # A baseline JPEG header with no Huffman tables or image data: it
+        # passes the header check, is copied, then LVGL can't decode it.
+        frame = bytes([8, 0, 50, 0, 40, 3]) + bytes(9)
+        bad = (b"\xff\xd8" + b"\xff\xdb\x00\x43" + bytes(65)
+               + b"\xff\xc0" + (len(frame) + 2).to_bytes(2, "big") + frame + b"\xff\xd9")
+        hi._ensure_dir(TMP)
+        with open(TMP + "/bad.jpg", "wb") as f:
+            f.write(bad)
+        try:
+            hi.import_image(TMP + "/bad.jpg", "", W, H)
+            error = None
+        except hi.HeroImportError as e:
+            error = str(e)
+        self.assertEqual(error, hi.MSG_UNREADABLE)
+        self.assertEqual(os.listdir(TMP), ["bad.jpg"])
+
+    def test_fragmented_heap_is_refused_before_decoding(self):
+        orig = hi.heap_has_blocks
+        hi.heap_has_blocks = lambda sizes: False
+        try:
+            self.assertEqual(self._error("photo.jpg"), hi.MSG_NO_MEMORY.format(300, 200))
+        finally:
+            hi.heap_has_blocks = orig
+
+    def test_no_copies_left_behind(self):
+        path = self._import("photo.jpg")
+        self.assertEqual(os.listdir(TMP), [path.rsplit("/", 1)[1]])
+
+    def test_each_import_gets_a_new_file(self):
+        first = self._import("photo.jpg")
+        second = self._import("photo.jpg")
+        self.assertTrue(first != second)
+
+    def test_slot_suffix_in_the_name(self):
+        path = self._import("photo.jpg", "_2")
+        self.assertTrue(path.startswith(TMP + "/hero_2_"))
+
+    def test_saved_image_draws_like_the_import(self):
+        path = self._import("pink_circle.png")
+        dsc, data, w, h = hi.load_hero_image(path)
+        drawn = _snapshot(dsc, w, h)
+        self.assertTrue(bytes(drawn) == bytes(data[:w * h * 4]))
+
+    def test_load_rejects_other_files(self):
+        self.assertIsNone(hi.load_hero_image(None))
+        self.assertIsNone(hi.load_hero_image(TMP + "/missing.bin"))
+        self.assertIsNone(hi.load_hero_image(_fixture("pink_circle.png")))
+
+
+class TestHeroPicker(_Base):
+
+    def setUp(self):
+        super().setUp()
+        self.changes = []
+        self.activity = None
+
+    def tearDown(self):
+        if self.activity:
+            self.activity._close_popup()
+        try:
+            from mpos.ui import back_screen
+            back_screen()
+            wait_for_render(iterations=50)
+        except Exception:
+            pass
+        super().tearDown()
+
+    def _open(self, hero="lightningpiggy", custom_path=None, key="hero_image"):
+        editor = self.prefs.edit()
+        editor.put_string(key, hero)
+        if custom_path:
+            editor.put_string(key.replace("hero_image", "hero_custom"), custom_path)
+        editor.commit()
+        intent = Intent(activity_class=HeroImageSettingsActivity)
+        intent.putExtra("prefs", self.prefs)
+        intent.putExtra("setting", {"key": key, "changed_callback": self.changes.append})
+        self.activity = HeroImageSettingsActivity()
+        self.activity.intent = intent
+        self.activity.onCreate()
+        # setContentView slides the screen in over 500 ms; each render
+        # iteration advances LVGL's clock by 16 ms.
+        wait_for_render(iterations=50)
+        return self.activity
+
+    def _pick(self, paths, ok=True):
+        self.activity._on_image_file_picked({"result_code": ok, "data": {"paths": paths}})
+        # The import starts IMPORT_DELAY_MS later (700 ms); each render
+        # iteration advances LVGL's clock by 16 ms.
+        wait_for_render(iterations=60)
+
+    def _custom_cb(self):
+        return self.activity.checkboxes[self.activity._custom_index]
+
+    def _checked(self, cb):
+        return bool(cb.get_state() & lv.STATE.CHECKED)
+
+    def test_no_own_image_yet(self):
+        act = self._open()
+        self.assertTrue(self._custom_cb().has_flag(lv.obj.FLAG.HIDDEN))
+        self.assertTrue(verify_text_on_any_layer("Choose image..."))
+        self.assertTrue(verify_text_on_any_layer("Your Own"))
+        self.assertTrue(self._checked(act.checkboxes[0]))
+
+    def test_picking_an_image_imports_and_selects_it(self):
+        act = self._open()
+        self._pick([_fixture("pink_circle.png")])
+        path = self.prefs.get_string("hero_custom")
+        self.assertTrue(path.startswith(TMP + "/hero_"))
+        self.assertEqual(self.prefs.get_string("hero_image"), CUSTOM_HERO_VALUE)
+        self.assertEqual(self.changes, [CUSTOM_HERO_VALUE])
+        self.assertFalse(self._custom_cb().has_flag(lv.obj.FLAG.HIDDEN))
+        self.assertTrue(self._checked(self._custom_cb()))
+        self.assertFalse(self._checked(act.checkboxes[0]))
+        self.assertIsNotNone(act._preview_image)
+        self.assertTrue(verify_text_on_any_layer("Choose image..."))  # label restored
+
+    def test_slot_two_uses_its_own_keys(self):
+        self._open(key="hero_image_2")
+        self._pick([_fixture("photo.jpg")])
+        self.assertTrue(self.prefs.get_string("hero_custom_2").startswith(TMP + "/hero_2_"))
+        self.assertEqual(self.prefs.get_string("hero_image_2"), CUSTOM_HERO_VALUE)
+        self.assertIsNone(self.prefs.get_string("hero_custom"))
+
+    def test_picking_again_replaces_the_old_image(self):
+        self._open()
+        self._pick([_fixture("pink_circle.png")])
+        old = self.prefs.get_string("hero_custom")
+        self._pick([_fixture("photo.jpg")])
+        new = self.prefs.get_string("hero_custom")
+        self.assertTrue(new != old)
+        self.assertEqual(os.listdir(TMP), [new.rsplit("/", 1)[1]])
+        # The slot already showed its own image; the display still updates.
+        self.assertEqual(self.changes, [CUSTOM_HERO_VALUE, CUSTOM_HERO_VALUE])
+
+    def test_unreadable_image_explains_and_keeps_the_choice(self):
+        act = self._open(hero="dino")
+        self._pick([_fixture("photo_progressive.jpg")])
+        self.assertIsNotNone(act.popup_modal)
+        self.assertTrue(verify_text_on_any_layer("Can't use this image"))
+        self.assertTrue(verify_text_on_any_layer("progressive"))
+        self.assertEqual(self.prefs.get_string("hero_image"), "dino")
+        self.assertIsNone(self.prefs.get_string("hero_custom"))
+        self.assertEqual(self.changes, [])
+        self.assertTrue(verify_text_on_any_layer("Choose image..."))
+
+    def test_folder_only_asks_for_a_file(self):
+        act = self._open()
+        self._pick(["/sdcard/"])
+        self.assertIsNotNone(act.popup_modal)
+        self.assertTrue(verify_text_on_any_layer("then tap Confirm"))
+        self.assertEqual(self.changes, [])
+
+    def test_cancel_changes_nothing(self):
+        act = self._open()
+        self._pick([], ok=False)
+        self.assertIsNone(act.popup_modal)
+        self.assertEqual(self.changes, [])
+        self.assertTrue(self._custom_cb().has_flag(lv.obj.FLAG.HIDDEN))
+
+    def test_existing_own_image_is_listed_and_checked(self):
+        path = self._import("photo.jpg")
+        act = self._open(hero=CUSTOM_HERO_VALUE, custom_path=path)
+        self.assertFalse(self._custom_cb().has_flag(lv.obj.FLAG.HIDDEN))
+        self.assertTrue(self._checked(self._custom_cb()))
+        self.assertIsNotNone(act._preview_image)
+
+    def test_missing_own_image_falls_back_to_piggy(self):
+        act = self._open(hero=CUSTOM_HERO_VALUE, custom_path=TMP + "/gone.bin")
+        self.assertTrue(self._custom_cb().has_flag(lv.obj.FLAG.HIDDEN))
+        self.assertTrue(self._checked(act.checkboxes[0]))
+
+    def test_import_waits_for_the_screen_to_settle(self):
+        act = self._open()
+        act._on_image_file_picked({"result_code": True, "data": {"paths": [_fixture("photo.jpg")]}})
+        wait_for_render(iterations=20)  # 320 ms: still sliding back in
+        self.assertEqual(act.choose_label.get_text(), "Loading image...")
+        self.assertIsNone(self.prefs.get_string("hero_custom"))
+        wait_for_render(iterations=40)
+        self.assertEqual(act.choose_label.get_text(), "Choose image...")
+        self.assertIsNotNone(self.prefs.get_string("hero_custom"))
+
+    def test_leaving_before_the_import_cancels_it(self):
+        act = self._open()
+        act._on_image_file_picked({"result_code": True, "data": {"paths": [_fixture("photo.jpg")]}})
+        act.onPause(lv.screen_active())
+        self.assertIsNone(act._import_timer)
+        self.assertEqual(act.choose_label.get_text(), "Choose image...")
+        wait_for_render(iterations=60)
+        self.assertIsNone(self.prefs.get_string("hero_custom"))
+        self.assertEqual(self.changes, [])
+
+    def test_choosing_a_character_keeps_the_own_image_file(self):
+        act = self._open()
+        self._pick([_fixture("pink_circle.png")])
+        path = self.prefs.get_string("hero_custom")
+        act._choose(1)
+        self.assertEqual(self.prefs.get_string("hero_image"), "lightningpiggy_love")
+        self.assertIsNone(act._preview_image)
+        self.assertTrue(path.rsplit("/", 1)[1] in os.listdir(TMP))
+        act._choose(act._custom_index)
+        self.assertEqual(self.prefs.get_string("hero_image"), CUSTOM_HERO_VALUE)
+
+
+class _HeroOnlyWallet(DisplayWallet):
+    """A DisplayWallet with just the widgets _update_hero_image touches."""
+
+    def __init__(self, prefs):
+        super().__init__()
+        self.prefs = prefs
+        self.screen = lv.obj()
+        self.receive_qr = lv.obj(self.screen)
+        self.receive_qr.set_size(96, 96)
+        self.hero_container = lv.obj(self.screen)
+        self.hero_image = lv.image(self.hero_container)
+
+    def _active_slot_and_suffix(self):
+        return 1, ""
+
+    def _reposition_stale_indicator(self):
+        pass
+
+
+class TestMainDisplay(_Base):
+
+    def _wallet(self, hero, custom_path=None):
+        editor = self.prefs.edit()
+        editor.put_string("hero_image", hero)
+        if custom_path:
+            editor.put_string("hero_custom", custom_path)
+        editor.commit()
+        dw = _HeroOnlyWallet(self.prefs)
+        dw._update_hero_image()
+        return dw
+
+    def tearDown(self):
+        super().tearDown()
+
+    def test_shows_the_own_image(self):
+        path = self._import("pink_circle.png")
+        dw = self._wallet(CUSTOM_HERO_VALUE, path)
+        self.assertIsNotNone(dw._custom_hero)
+        self.assertFalse(dw.hero_image.has_flag(lv.obj.FLAG.HIDDEN))
+        dw.screen.delete()
+
+    def test_missing_file_shows_the_default_hero(self):
+        dw = self._wallet(CUSTOM_HERO_VALUE, TMP + "/gone.bin")
+        self.assertIsNone(dw._custom_hero)
+        self.assertFalse(dw.hero_image.has_flag(lv.obj.FLAG.HIDDEN))
+        dw.screen.delete()
+
+    def test_switching_to_a_character_drops_the_pixels(self):
+        path = self._import("pink_circle.png")
+        dw = self._wallet(CUSTOM_HERO_VALUE, path)
+        editor = self.prefs.edit()
+        editor.put_string("hero_image", "dino")
+        editor.commit()
+        dw._update_hero_image()
+        self.assertIsNone(dw._custom_hero)
+        dw.screen.delete()
+
+    def test_tap_cycle_includes_the_own_image(self):
+        path = self._import("pink_circle.png")
+        dw = self._wallet("torogoz", path)
+        dw.hero_image_clicked_cb(None)
+        self.assertEqual(self.prefs.get_string("hero_image"), CUSTOM_HERO_VALUE)
+        dw.hero_image_clicked_cb(None)
+        self.assertEqual(self.prefs.get_string("hero_image"), "none")
+        dw.hero_image_clicked_cb(None)
+        self.assertEqual(self.prefs.get_string("hero_image"), "lightningpiggy")
+        dw.screen.delete()
+
+    def test_tap_cycle_skips_it_without_an_image(self):
+        dw = self._wallet("torogoz")
+        dw.hero_image_clicked_cb(None)
+        self.assertEqual(self.prefs.get_string("hero_image"), "none")
+        dw.screen.delete()
+
+
+if __name__ == "__main__":
+    unittest.main()
