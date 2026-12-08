@@ -4,7 +4,7 @@
 class UniqueSortedList:
 
     # Hard cap on retained items. The display never shows more than the
-    # "Transactions Shown" slider's max (21), but `Wallet.handle_new_payment`
+    # "Transactions Shown" slider's max (42), but `Wallet.handle_new_payment`
     # — fed by LNBits websocket pushes and NWC notifications — adds to this
     # list for as long as the app runs. Without a cap, a busy wallet's list
     # (and its on-disk cache copy) grows unboundedly on ESP32 RAM. The list

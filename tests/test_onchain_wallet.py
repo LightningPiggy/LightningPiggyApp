@@ -509,6 +509,12 @@ class TestOnchainWalletPageSize(unittest.TestCase):
         self.assertIn("details=txslight", self.captured["url"])
         self.assertFalse("details=txs&" in self.captured["url"])
 
+    def test_pageSize_follows_the_new_maximum(self):
+        w = OnchainWallet("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4")
+        w.PAYMENTS_TO_SHOW = 42
+        self._fetch(w)
+        self.assertIn("pageSize=42", self.captured["url"])
+
     def test_xpub_mode_url_contains_pageSize(self):
         w = OnchainWallet("zpub6rFAKE")
         w.PAYMENTS_TO_SHOW = 10
@@ -533,7 +539,7 @@ class TestOnchainWalletPageSize(unittest.TestCase):
         # `?pageSize=0` which Blockbook interprets as "no limit" — the
         # exact unbounded-fetch case this PR closes. The fetch helper
         # treats 0 as equivalent to None/unset and falls back to the
-        # default (21), matching the intent of the slider's 1..21
+        # default (21), matching the intent of the slider's 1..42
         # range (a user can't pick 0 through the UI anyway).
         w = OnchainWallet("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4")
         w.PAYMENTS_TO_SHOW = 0
@@ -541,7 +547,7 @@ class TestOnchainWalletPageSize(unittest.TestCase):
         self.assertIn("pageSize=21", self.captured["url"])
 
     def test_pageSize_clamped_at_100_max(self):
-        # The settings slider is bounded 1..21 — this clamp is for
+        # The settings slider is bounded 1..42 — this clamp is for
         # programmatic abuse and to keep the response size bounded if
         # the cap ever loosens upstream.
         w = OnchainWallet("bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4")

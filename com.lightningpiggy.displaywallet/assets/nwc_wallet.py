@@ -22,6 +22,20 @@ class NWCWallet(Wallet):
     secret = None
     wallet_pubkey = None
 
+    # Some NWC wallet services never answer list_transactions for a long
+    # list: LNbits' NWC provider, asked for 30 or more of a wallet's
+    # transactions, sent neither a reply nor an error while it kept
+    # answering get_balance, so the list stopped updating. NostrManager asks
+    # for the balance and the list together at every poll, so balance
+    # replies with no list reply in between mean those polls' lists went
+    # unanswered. At the third such balance reply (the lists of the two
+    # polls before it never came), ask for NWC_LIST_FALLBACK transactions
+    # instead, until the user saves Transactions Shown again.
+    NWC_LIST_FALLBACK = 21
+    BALANCE_REPLIES_BEFORE_LIST_FALLBACK = 3
+    _balance_replies_without_list = 0
+    _list_fallback_active = False
+
     # The actual list_transactions fetch happens inside NostrManager (it owns
     # the relay connection and the periodic poll loop), so the user's
     # "Transactions Shown" slider value has to be forwarded there. Expose
@@ -37,6 +51,9 @@ class NWCWallet(Wallet):
     @PAYMENTS_TO_SHOW.setter
     def PAYMENTS_TO_SHOW(self, n):
         self._payments_to_show_value = n
+        # A newly saved value gets a fresh try at its full length.
+        self._list_fallback_active = False
+        self._balance_replies_without_list = 0
         # The NostrManager singleton may come from the MPOS nostr app's
         # own copy of nostr_service.py (its boot_completed service imports
         # first, winning the sys.modules slot) — and that copy may predate
@@ -97,10 +114,36 @@ class NWCWallet(Wallet):
         self.handle_error(message)
 
     def _mgr_balance_cb(self, new_balance):
+        self._count_balance_reply()
         self.handle_new_balance(new_balance)
         self.notify_poll_success()
 
+    def _count_balance_reply(self):
+        """Count a balance reply that came without a list reply since the
+        last one, and fall back to a shorter list once the longer one has
+        gone unanswered for two polls (see NWC_LIST_FALLBACK)."""
+        if self._list_fallback_active:
+            return
+        if self._payments_to_show_value <= self.NWC_LIST_FALLBACK:
+            return
+        self._balance_replies_without_list += 1
+        if self._balance_replies_without_list < self.BALANCE_REPLIES_BEFORE_LIST_FALLBACK:
+            return
+        print("NWCWallet: no reply to a list of {} transactions in two polls, "
+              "asking for {} instead".format(self._payments_to_show_value,
+                                             self.NWC_LIST_FALLBACK))
+        self._list_fallback_active = True
+        self._balance_replies_without_list = 0
+        try:
+            NostrManager.get_instance().set_nwc_list_limit(self.NWC_LIST_FALLBACK)
+        except AttributeError:
+            return
+        # handle_new_balance runs right after this and fetches the shorter
+        # list now instead of at the next poll.
+        self.payments_refetch_wanted = True
+
     def _mgr_payments_cb(self, transactions):
+        self._balance_replies_without_list = 0
         new_payment_list = UniqueSortedList()
         for transaction in transactions:
             amount = round(transaction["amount"] / 1000)

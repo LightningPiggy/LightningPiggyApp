@@ -183,9 +183,9 @@ class TestUniqueSortedListRobustness(unittest.TestCase):
         self.assertEqual(max(epochs), 1007)
 
     def test_default_cap_is_sane(self):
-        # Display max is 21 (Transactions Shown slider); the cap has to sit
-        # comfortably above it but stay bounded for ESP32 RAM.
-        self.assertTrue(21 < UniqueSortedList.MAX_ITEMS <= 200)
+        # Display max is 42 (Transactions Shown slider); the cap has to sit
+        # above it but stay bounded for ESP32 RAM.
+        self.assertTrue(42 < UniqueSortedList.MAX_ITEMS <= 200)
 
 
 class TestNWCListLimit(unittest.TestCase):
@@ -198,6 +198,14 @@ class TestNWCListLimit(unittest.TestCase):
         w.PAYMENTS_TO_SHOW = 21
         self.assertEqual(w.PAYMENTS_TO_SHOW, 21)
         self.assertEqual(NostrManager.get_instance()._nwc_list_limit, 21)
+
+    def test_setter_forwards_the_new_maximum(self):
+        if not _HAVE_NWC:
+            return
+        w = NWCWallet(_FAKE_NWC_URL)
+        w.PAYMENTS_TO_SHOW = 42
+        self.assertEqual(NostrManager.get_instance()._nwc_list_limit, 42)
+        NostrManager.get_instance().set_nwc_list_limit(6)  # restore default for other tests
 
     def test_manager_clamps_garbage(self):
         if not _HAVE_NWC:

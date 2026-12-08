@@ -155,6 +155,35 @@ class TestHandleNewBalance(unittest.TestCase):
         self.assertEqual(self.deltas, [0])
         self.assertEqual(self.tm.created, created_after_first)
 
+    def test_unchanged_balance_fetches_payments_when_wanted(self):
+        # Transactions Shown was raised: the next poll fetches the longer
+        # list even though the balance didn't move, then the flag clears.
+        self.w.handle_new_balance(100)
+        created_after_first = self.tm.created
+        self.w.payments_refetch_wanted = True
+        self.w.handle_new_balance(100)
+        self.assertEqual(self.tm.created, created_after_first + 1)
+        self.assertFalse(self.w.payments_refetch_wanted)
+        self.w.handle_new_balance(100)
+        self.assertEqual(self.tm.created, created_after_first + 1)
+        self.assertEqual(self.deltas, [0])  # no balance callback for it
+
+    def test_refetch_wish_waits_for_a_fetching_poll(self):
+        # Polls that never fetch payments (fetchPaymentsIfChanged=False)
+        # leave the wish for the next one that does.
+        self.w.handle_new_balance(100)
+        created_after_first = self.tm.created
+        self.w.payments_refetch_wanted = True
+        self.w.handle_new_balance(100, False)
+        self.assertEqual(self.tm.created, created_after_first)
+        self.assertTrue(self.w.payments_refetch_wanted)
+
+    def test_balance_change_fetch_clears_the_wish(self):
+        self.w.handle_new_balance(100)
+        self.w.payments_refetch_wanted = True
+        self.w.handle_new_balance(121)
+        self.assertFalse(self.w.payments_refetch_wanted)
+
     def test_none_balance_ignored(self):
         self.w.handle_new_balance(None)
         self.assertEqual(self.deltas, [])
