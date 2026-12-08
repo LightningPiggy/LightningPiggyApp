@@ -1,14 +1,14 @@
 """
-The Customise screen's rows show the current choice after a change.
+The Settings and Customise screens' rows show the current choice after a
+change.
 
 MicroPythonOS rebuilds a settings screen's rows each time the screen comes
 back to the front, and a row that opens its own picker (or toggles in place)
-shows its setting's "placeholder". These tests open the real Customise
-screen, change a choice the way a tap does, come back to it, and read the
-row the user sees.
+shows its setting's "placeholder". These tests open the real screens, change
+a choice the way a tap does, come back, and read the row the user sees.
 
 Usage:
-    MPOS_HOME=/path/to/MicroPythonOS bash tests/unittest.sh tests/test_customise_rows_graphical.py
+    MPOS_HOME=/path/to/MicroPythonOS bash tests/unittest.sh tests/test_settings_rows_graphical.py
 """
 
 import sys
@@ -19,6 +19,8 @@ for _m in ("displaywallet",):
 from displaywallet import (
     CustomiseSettingsActivity,
     DenominationSettingsActivity,
+    DisplayWallet,
+    MainSettingsActivity,
     PaymentSoundSettingsActivity,
     PAYMENT_SOUND_OPTIONS,
     _apply_displaywallet_theme,
@@ -31,7 +33,10 @@ from mpos.ui.testing import get_setting_value_text, wait_for_render
 
 import lvgl as lv
 
-PREFS_NAME = "com.lightningpiggy.displaywallet.test_customise_rows"
+PREFS_NAME = "com.lightningpiggy.displaywallet.test_settings_rows"
+
+LOCK_ON = "On - tapping disabled"
+LOCK_OFF = "Off - tapping changes display"
 
 
 def _render():
@@ -163,6 +168,65 @@ class TestCustomiseRows(unittest.TestCase):
         shown = self._row("Theme")
         self._pick_sound("oink")
         self.assertEqual(self._row("Theme"), shown)
+
+
+class TestMainSettingsRows(unittest.TestCase):
+
+    def setUp(self):
+        self.prefs = SharedPreferences(PREFS_NAME)
+        self._depth = len(view.screen_stack)
+
+    def tearDown(self):
+        while len(view.screen_stack) > self._depth:
+            back_screen()
+            _render()
+        editor = self.prefs.edit()
+        editor.remove_all()
+        editor.commit()
+
+    def _open_settings(self):
+        # The gear button's own code builds the rows.
+        wallet = DisplayWallet()
+        wallet.prefs = self.prefs
+        wallet.settings_button_tap(None)
+        _render()
+        self.main = view.screen_stack[-1][0]
+        self.assertTrue(isinstance(self.main, MainSettingsActivity))
+
+    def _setting(self, key):
+        for setting in self.main.settings:
+            if setting.get("key") == key:
+                return setting
+        raise AssertionError("no setting " + key)
+
+    def _row(self, title):
+        return get_setting_value_text(lv.screen_active(), title)
+
+    def _visit_customise(self):
+        self.main.startSettingActivity(self._setting("customise"))
+        _render()
+        self.assertTrue(isinstance(view.screen_stack[-1][0], CustomiseSettingsActivity))
+        view.screen_stack[-1][0].finish()
+        _render()
+        self.assertTrue(view.screen_stack[-1][0] is self.main)
+
+    def test_screen_lock_row_after_another_screen(self):
+        self._open_settings()
+        self.assertEqual(self._row("Screen Lock"), LOCK_OFF)
+        self.main.startSettingActivity(self._setting("screen_lock"))
+        self.assertEqual(self._row("Screen Lock"), LOCK_ON)
+        self._visit_customise()
+        self.assertEqual(self._row("Screen Lock"), LOCK_ON)
+        self.main.startSettingActivity(self._setting("screen_lock"))
+        self._visit_customise()
+        self.assertEqual(self._row("Screen Lock"), LOCK_OFF)
+
+    def test_screen_lock_row_shows_the_saved_value(self):
+        editor = self.prefs.edit()
+        editor.put_string("screen_lock", "on")
+        editor.commit()
+        self._open_settings()
+        self.assertEqual(self._row("Screen Lock"), LOCK_ON)
 
 
 class TestRowLabel(unittest.TestCase):

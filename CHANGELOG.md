@@ -2,7 +2,7 @@
 =====
 - Payment sound follows the speaker chosen in Settings > Audio. On MicroPythonOS 0.22.0 and later that includes a piezo buzzer, so boards with only a buzzer (Fri3d badges, M5Stack Fire, ODROID-GO, LilyGO T4 and others) now play the payment sound too. Older firmware keeps using the i2s speaker, as before
 - Sync nostr_service.py with com_micropythonos_nostr app (NIP-17 private chat changes only; nothing changes for Nostr Wallet Connect)
-- Settings -> Customise shows the new choice on the Payment Sound and Balance Denomination rows after you pick one, instead of the old one until the screen is reopened. A Theme switch no longer reverts on screen after opening one of those pickers
+- Settings -> Customise shows the new choice on the Payment Sound and Balance Denomination rows after you pick one, instead of the old one until the screen is reopened. A Theme switch no longer reverts on screen after opening one of those pickers, and the Screen Lock row in Settings no longer reverts after opening another settings screen
 
 0.7.7
 =====

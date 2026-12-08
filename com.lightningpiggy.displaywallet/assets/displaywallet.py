@@ -500,6 +500,13 @@ def _customise_row_label(prefs, setting):
     return None
 
 
+def _screen_lock_label(prefs):
+    """What the Screen Lock row in Settings shows for the saved value."""
+    if prefs.get_string("screen_lock", "off") == "on":
+        return "On - tapping disabled"
+    return "Off - tapping changes display"
+
+
 class CustomiseSettingsActivity(SettingsActivity):
     """Sub-settings screen for display customisation."""
 
@@ -659,6 +666,12 @@ class CustomiseSettingsActivity(SettingsActivity):
 class MainSettingsActivity(SettingsActivity):
     """Settings screen with a back-to-display button."""
     def onResume(self, screen):
+        # MicroPythonOS rebuilds the rows each time this screen comes back,
+        # and the Screen Lock row shows its placeholder: read it from the
+        # prefs again so a toggle before opening another screen stays shown.
+        for setting in self.settings:
+            if setting.get("key") == "screen_lock":
+                setting["placeholder"] = _screen_lock_label(self.prefs)
         super().onResume(screen)
         _add_floating_back_button(screen, self.finish)
 
@@ -674,7 +687,7 @@ class MainSettingsActivity(SettingsActivity):
             editor.commit()
             value_label = setting.get("value_label")
             if value_label:
-                value_label.set_text("On - tapping disabled" if new_value == "on" else "Off - tapping changes display")
+                value_label.set_text(_screen_lock_label(self.prefs))
         elif key == "__switch_active_wallet":
             # Flip the active wallet slot and drop back to the main display so
             # the user sees the switch happen. The actual wallet swap is
@@ -2804,7 +2817,7 @@ class DisplayWallet(Activity):
              "placeholder": "Balance denomination, hero image, payment sound and animation",
              "_callbacks": {"denomination": self._on_denomination_changed, "hero_image": self._on_hero_image_changed, "hero_name": self._on_hero_name_changed, "payments_to_show": self._on_payments_to_show_changed, "payment_sound": self._on_payment_sound_changed, "payment_animation": self._on_payment_animation_changed}},
             {"title": "Screen Lock", "key": "screen_lock", "activity_class": True,
-             "placeholder": "On - tapping disabled" if self.prefs.get_string("screen_lock", "off") == "on" else "Off - tapping changes display"},
+             "placeholder": _screen_lock_label(self.prefs)},
         ]
         # "Configured" needs to mean "credentials present", not just
         # "wallet_type is set" — opening Wallet 2 settings pre-seeds
