@@ -1,0 +1,193 @@
+"""
+The Customise screen's rows show the current choice after a change.
+
+MicroPythonOS rebuilds a settings screen's rows each time the screen comes
+back to the front, and a row that opens its own picker (or toggles in place)
+shows its setting's "placeholder". These tests open the real Customise
+screen, change a choice the way a tap does, come back to it, and read the
+row the user sees.
+
+Usage:
+    MPOS_HOME=/path/to/MicroPythonOS bash tests/unittest.sh tests/test_customise_rows_graphical.py
+"""
+
+import sys
+import unittest
+
+for _m in ("displaywallet",):
+    sys.modules.pop(_m, None)
+from displaywallet import (
+    CustomiseSettingsActivity,
+    DenominationSettingsActivity,
+    PaymentSoundSettingsActivity,
+    PAYMENT_SOUND_OPTIONS,
+    _apply_displaywallet_theme,
+    _customise_row_label,
+)
+from mpos import Intent, SharedPreferences
+from mpos.activity_navigator import ActivityNavigator
+from mpos.ui import back_screen, view
+from mpos.ui.testing import get_setting_value_text, wait_for_render
+
+import lvgl as lv
+
+PREFS_NAME = "com.lightningpiggy.displaywallet.test_customise_rows"
+
+
+def _render():
+    # A screen slides in or out over 500 ms; each render iteration advances
+    # LVGL's clock by 16 ms.
+    wait_for_render(iterations=50)
+
+
+def _sound_index(value):
+    return [v for _, v in PAYMENT_SOUND_OPTIONS].index(value)
+
+
+class TestCustomiseRows(unittest.TestCase):
+
+    def setUp(self):
+        self.prefs = SharedPreferences(PREFS_NAME)
+        self._depth = len(view.screen_stack)
+
+    def tearDown(self):
+        while len(view.screen_stack) > self._depth:
+            back_screen()
+            _render()
+        editor = self.prefs.edit()
+        editor.remove_all()
+        editor.commit()
+        # The Theme row switches the app's theme; go back to the OS theme.
+        _apply_displaywallet_theme(self.prefs)
+
+    def _put(self, **values):
+        editor = self.prefs.edit()
+        for key, value in values.items():
+            editor.put_string(key, value)
+        editor.commit()
+
+    def _open_customise(self):
+        intent = Intent(activity_class=CustomiseSettingsActivity)
+        intent.putExtra("prefs", self.prefs)
+        intent.putExtra("setting", {"_callbacks": {}})
+        ActivityNavigator.startActivity(intent)
+        _render()
+        self.customise = self._top()
+        self.assertTrue(isinstance(self.customise, CustomiseSettingsActivity))
+
+    def _top(self):
+        return view.screen_stack[-1][0]
+
+    def _setting(self, key):
+        for setting in self.customise.settings:
+            if setting.get("key") == key:
+                return setting
+        raise AssertionError("no setting " + key)
+
+    def _open_picker(self, key, activity_class):
+        self.customise.startSettingActivity(self._setting(key))
+        _render()
+        picker = self._top()
+        self.assertTrue(isinstance(picker, activity_class))
+        return picker
+
+    def _row(self, title):
+        return get_setting_value_text(lv.screen_active(), title)
+
+    def _pick_sound(self, value):
+        picker = self._open_picker("payment_sound", PaymentSoundSettingsActivity)
+        picker._choose(_sound_index(value))
+        picker.finish()
+        _render()
+
+    def test_rows_show_the_saved_choices(self):
+        self._put(payment_sound="squeal", balance_denomination="btc", theme_override="dark")
+        self._open_customise()
+        self.assertEqual(self._row("Payment Sound"), "Pig Squeal")
+        self.assertEqual(self._row("Balance Denomination"), "btc")
+        self.assertEqual(self._row("Theme"), "Dark")
+
+    def test_payment_sound_row_after_a_pick(self):
+        self._open_customise()
+        self.assertEqual(self._row("Payment Sound"), "Off")
+        self._pick_sound("hungry")
+        self.assertTrue(self._top() is self.customise)
+        self.assertEqual(self._row("Payment Sound"), "Hungry Pig")
+        self._pick_sound("random")
+        self.assertEqual(self._row("Payment Sound"), "Random")
+
+    def test_denomination_row_after_a_save(self):
+        self._open_customise()
+        self.assertEqual(self._row("Balance Denomination"), "sats")
+        picker = self._open_picker("balance_denomination", DenominationSettingsActivity)
+        picker._radio_clicked([v for _, v in picker.DENOMINATIONS].index("bits"))
+        picker._save()
+        _render()
+        self.assertEqual(self._row("Balance Denomination"), "bits")
+
+    def test_second_wallet_denomination_row_after_a_save(self):
+        self._put(active_wallet_slot="2", balance_denomination="btc")
+        self._open_customise()
+        self.assertEqual(self._row("Balance Denomination"), "sats")
+        picker = self._open_picker("balance_denomination_2", DenominationSettingsActivity)
+        picker._radio_clicked([v for _, v in picker.DENOMINATIONS].index("mbtc"))
+        picker._save()
+        _render()
+        self.assertEqual(self._row("Balance Denomination"), "mbtc")
+        self.assertEqual(self.prefs.get_string("balance_denomination"), "btc")
+
+    def test_denomination_cancel_keeps_the_row(self):
+        self._put(balance_denomination="bits")
+        self._open_customise()
+        picker = self._open_picker("balance_denomination", DenominationSettingsActivity)
+        picker._radio_clicked([v for _, v in picker.DENOMINATIONS].index("btc"))
+        picker.finish()
+        _render()
+        self.assertEqual(self._row("Balance Denomination"), "bits")
+
+    def test_theme_row_after_another_picker(self):
+        # The Theme row flips in place. Coming back from another picker
+        # rebuilds every row, and Theme must keep the new value.
+        self._put(theme_override="dark")
+        self._open_customise()
+        self.customise.startSettingActivity(self._setting("theme_override"))
+        _render()
+        self.assertEqual(self._row("Theme"), "Light")
+        self._pick_sound("oink")
+        self.assertEqual(self._row("Theme"), "Light")
+        self.assertEqual(self._row("Payment Sound"), "Pig Oink")
+
+    def test_theme_row_follows_the_os_without_an_override(self):
+        # No app override: the row keeps the OS theme it was opened with.
+        self._open_customise()
+        shown = self._row("Theme")
+        self._pick_sound("oink")
+        self.assertEqual(self._row("Theme"), shown)
+
+
+class TestRowLabel(unittest.TestCase):
+
+    def setUp(self):
+        self.prefs = SharedPreferences(PREFS_NAME)
+
+    def tearDown(self):
+        editor = self.prefs.edit()
+        editor.remove_all()
+        editor.commit()
+
+    def test_unknown_sound_reads_off(self):
+        editor = self.prefs.edit()
+        editor.put_string("payment_sound", "moo")
+        editor.commit()
+        self.assertEqual(_customise_row_label(self.prefs, {"key": "payment_sound"}), "Off")
+
+    def test_theme_without_an_override_keeps_the_placeholder(self):
+        self.assertIsNone(_customise_row_label(self.prefs, {"key": "theme_override"}))
+
+    def test_other_rows_keep_their_placeholder(self):
+        for key in ("hero_image", "hero_name", "payments_to_show", "payment_animation", None):
+            self.assertIsNone(_customise_row_label(self.prefs, {"key": key}))
+
+
+if __name__ == "__main__":
+    unittest.main()

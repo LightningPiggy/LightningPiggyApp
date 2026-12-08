@@ -487,6 +487,19 @@ def _apply_displaywallet_theme(app_prefs):
         AppearanceManager.init(os_prefs)
 
 
+def _customise_row_label(prefs, setting):
+    """The current value for a Customise row that opens a picker or toggles in
+    place, read from the prefs, or None to keep the row's placeholder."""
+    key = setting.get("key") or ""
+    if key == "payment_sound":
+        return _payment_sound_label(prefs.get_string("payment_sound", "off"))
+    if key.startswith("balance_denomination"):
+        return prefs.get_string(key, "sats")
+    if key == "theme_override":
+        return {"light": "Light", "dark": "Dark"}.get(prefs.get_string("theme_override", ""))
+    return None
+
+
 class CustomiseSettingsActivity(SettingsActivity):
     """Sub-settings screen for display customisation."""
 
@@ -631,6 +644,14 @@ class CustomiseSettingsActivity(SettingsActivity):
             super().startSettingActivity(setting)
 
     def onResume(self, screen):
+        # MicroPythonOS rebuilds the rows each time this screen comes back,
+        # and a row that opens a picker shows its placeholder. Read those
+        # from the prefs again, so a choice made in a picker (or a Theme
+        # flip before it) shows here.
+        for setting in self.settings:
+            label = _customise_row_label(self.prefs, setting)
+            if label is not None:
+                setting["placeholder"] = label
         super().onResume(screen)
         _add_floating_back_button(screen, self.finish)
 
