@@ -50,7 +50,7 @@ class TestConfettiPictures(unittest.TestCase):
 
     def tearDown(self):
         c = self.confetti
-        c.is_running = False
+        c.stop()
         if c.update_timer:
             c.update_timer.delete()
             c.update_timer = None
@@ -100,6 +100,55 @@ class TestConfettiPictures(unittest.TestCase):
         self.confetti.start(HEAD)
         self.assertIsNone(self.confetti.image_src)
         self.assertEqual(_sizes(self.confetti), [USUAL_SIZE] * self.confetti.max_confetti)
+
+    def _count_frames(self):
+        # Every frame timer the bursts start calls this; returns the calls.
+        calls = []
+        update = self.confetti._update_frame
+
+        def counting(timer):
+            calls.append(1)
+            update(timer)
+
+        self.confetti._update_frame = counting
+        return calls
+
+    def _run_for(self, ms):
+        # Run LVGL until `ms` of LVGL time has passed.
+        start = lv.tick_get()
+        while lv.tick_get() - start < ms:
+            wait_for_render(iterations=1)
+
+    def test_burst_while_pieces_still_fall_reuses_the_frame_timer(self):
+        # A payment that arrives after a burst stopped spawning, but before
+        # its last pieces are gone, starts the next burst on the same timer.
+        calls = self._count_frames()
+        self.confetti.start()
+        wait_for_render(iterations=5)
+        self.confetti.stop()
+        self.assertTrue(self.confetti.confetti_pieces)
+        timer = self.confetti.update_timer
+        self.confetti.start(HEAD)
+        self.assertIs(self.confetti.update_timer, timer)
+        # Once that burst ends, no frame timer is left running.
+        self._end_burst()
+        del calls[:]
+        wait_for_render(iterations=10)
+        self.assertEqual(calls, [])
+
+    def test_stopping_by_hand_does_not_cut_the_next_burst_short(self):
+        self.confetti.duration = 1000
+        self.confetti.start()
+        started = lv.tick_get()
+        self._end_burst()
+        self._run_for(600 - (lv.tick_get() - started))
+        self.confetti.start(HEAD)
+        # Past the first burst's 1000 ms, well before the second one's.
+        self._run_for(1200 - (lv.tick_get() - started))
+        self.assertTrue(self.confetti.is_running)
+        self._run_for(1000)
+        self.assertFalse(self.confetti.is_running)
+        self.assertIsNone(self.confetti.stop_timer)
 
 
 if __name__ == "__main__":

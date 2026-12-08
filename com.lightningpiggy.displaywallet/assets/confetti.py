@@ -42,6 +42,7 @@ class Confetti:
         self.image_src = None   # the picture every piece shows now, or None for the usual mix
         self.used_img_indices = set()
         self.update_timer = None  # Reference to LVGL timer for frame updates
+        self.stop_timer = None    # One-shot LVGL timer that ends spawning
         
         # Spawn control
         self.spawn_timer = 0
@@ -117,14 +118,24 @@ class Confetti:
         for _ in range(10):
             self._spawn_one()
         
-        self.update_timer = lv.timer_create(self._update_frame, 16, None) # max 60 fps = 16ms/frame
+        # One frame timer for all bursts. The previous burst's timer may still
+        # be running: it stopped spawning, but its pieces still fall.
+        if self.update_timer is None:
+            self.update_timer = lv.timer_create(self._update_frame, 16, None) # max 60 fps = 16ms/frame
 
         # Stop spawning after duration
-        lv.timer_create(self.stop, self.duration, None).set_repeat_count(1)
+        self.stop_timer = lv.timer_create(self.stop, self.duration, None)
+        self.stop_timer.set_repeat_count(1)
 
     def stop(self, timer=None):
         """Stop the confetti animation."""
         self.is_running = False
+        # Stopped by hand, the burst's stop timer is still pending and would
+        # cut the next burst short. Called by that timer, deleting it here is
+        # safe: LVGL then skips its own delete.
+        if self.stop_timer:
+            self.stop_timer.delete()
+            self.stop_timer = None
     
     def _clear_confetti(self):
         """Clear all confetti pieces from the screen."""
