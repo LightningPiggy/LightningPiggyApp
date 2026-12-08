@@ -1,4 +1,4 @@
-0.7.8
+0.8.0
 =====
 - Refreshing the transaction list no longer freezes the screen for about 3 seconds on every poll. For 21 transactions on an ESP32-S3 it now takes about 0.1 s (0.5 s when a new payment is saved), down from 3.3 s. The json module was imported again for every transaction, and on the device each of those imports searches the flash
 - Nostr Wallet Connect: when the NWC URL includes a lightning address (lud16), the receive QR shows that address, and Settings shows it greyed out in "Optional LN Address". Payments to the QR therefore always reach the wallet whose balance and transactions are on screen. When the URL has no lightning address, the field can still be filled in by hand; an address typed earlier is kept but not used while the URL carries one
