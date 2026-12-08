@@ -762,6 +762,31 @@ def _apply_displaywallet_theme(app_prefs):
         AppearanceManager.init(os_prefs)
 
 
+def _customise_row_label(prefs, setting):
+    """The current value for a Customise row that opens a picker or toggles in
+    place, read from the prefs, or None to keep the row's placeholder."""
+    key = setting.get("key") or ""
+    if key == "payment_sound":
+        return _payment_sound_label(prefs.get_string("payment_sound", "off"))
+    if key.startswith("balance_denomination"):
+        return prefs.get_string(key, "sats")
+    if key == "theme_override":
+        return {"light": "Light", "dark": "Dark"}.get(prefs.get_string("theme_override", ""))
+    return None
+
+
+def _screen_lock_label(prefs):
+    """What the Screen Lock row in Settings shows for the saved value."""
+    if prefs.get_string("screen_lock", "off") == "on":
+        return "On - tapping disabled"
+    return "Off - tapping changes display"
+
+
+def _wallet_row_label(prefs, slot):
+    """What the Wallet row in Settings shows: the slot's wallet type."""
+    return _friendly_wallet_type(prefs.get_string("wallet_type" + _slot_suffix(slot), "not configured"))
+
+
 class CustomiseSettingsActivity(SettingsActivity):
     """Sub-settings screen for display customisation."""
 
@@ -897,6 +922,14 @@ class CustomiseSettingsActivity(SettingsActivity):
             super().startSettingActivity(setting)
 
     def onResume(self, screen):
+        # MicroPythonOS rebuilds the rows each time this screen comes back,
+        # and a row that opens a picker shows its placeholder. Read those
+        # from the prefs again, so a choice made in a picker (or a Theme
+        # flip before it) shows here.
+        for setting in self.settings:
+            label = _customise_row_label(self.prefs, setting)
+            if label is not None:
+                setting["placeholder"] = label
         super().onResume(screen)
         _add_floating_back_button(screen, self.finish)
 
@@ -904,6 +937,15 @@ class CustomiseSettingsActivity(SettingsActivity):
 class MainSettingsActivity(SettingsActivity):
     """Settings screen with a back-to-display button."""
     def onResume(self, screen):
+        # MicroPythonOS rebuilds the rows each time this screen comes back,
+        # and a row that opens a screen or toggles in place shows its
+        # placeholder. Rows with a "_label" read theirs from the prefs again,
+        # so a change made since (a Screen Lock toggle, a wallet set up in
+        # the Wallet screen) stays shown.
+        for setting in self.settings:
+            label = setting.get("_label")
+            if label:
+                setting["placeholder"] = label(self.prefs)
         super().onResume(screen)
         _add_floating_back_button(screen, self.finish)
 
@@ -919,7 +961,7 @@ class MainSettingsActivity(SettingsActivity):
             editor.commit()
             value_label = setting.get("value_label")
             if value_label:
-                value_label.set_text("On - tapping disabled" if new_value == "on" else "Off - tapping changes display")
+                value_label.set_text(_screen_lock_label(self.prefs))
         elif key == "__switch_active_wallet":
             # Flip the active wallet slot and drop back to the main display so
             # the user sees the switch happen. The actual wallet swap is
@@ -3499,9 +3541,8 @@ class DisplayWallet(Activity):
              # than the raw stored value. Same helper as the "Switch to X"
              # button below — keeps both rows speaking the same user-
              # facing vocabulary.
-             "placeholder": _friendly_wallet_type(self.prefs.get_string(
-                 "wallet_type" + _slot_suffix(active_slot_int),
-                 "not configured")),
+             "placeholder": _wallet_row_label(self.prefs, active_slot_int),
+             "_label": lambda prefs, slot=active_slot_int: _wallet_row_label(prefs, slot),
              "_slot": active_slot_int,
              "_callbacks": _wallet_callbacks},
             {"title": "Customise", "key": "customise", "ui": "activity",
@@ -3509,7 +3550,8 @@ class DisplayWallet(Activity):
              "placeholder": "Balance denomination, hero image, payment sound and animation",
              "_callbacks": {"denomination": self._on_denomination_changed, "hero_image": self._on_hero_image_changed, "hero_name": self._on_hero_name_changed, "payments_to_show": self._on_payments_to_show_changed, "payment_sound": self._on_payment_sound_changed, "payment_animation": self._on_payment_animation_changed}},
             {"title": "Screen Lock", "key": "screen_lock", "activity_class": True,
-             "placeholder": "On - tapping disabled" if self.prefs.get_string("screen_lock", "off") == "on" else "Off - tapping changes display"},
+             "placeholder": _screen_lock_label(self.prefs),
+             "_label": _screen_lock_label},
         ]
         # "Configured" needs to mean "credentials present", not just
         # "wallet_type is set" — opening Wallet 2 settings pre-seeds
