@@ -28,6 +28,13 @@ class Confetti:
         
         # Physics constants
         self.GRAVITY = 100  # pixels/sec²
+        # A burst of one picture, start(image_src), mixes sizes: each piece
+        # gets a random size in this range, relative to the usual one...
+        self.MIXED_SIZES = (0.4, 1.0)
+        # ...except about one in LARGE_ONE_IN, which is larger. 1.5 shows a
+        # 64 px or bigger picture at its own size, so it is never upscaled.
+        self.LARGE_SIZES = (1.25, 1.5)
+        self.LARGE_ONE_IN = 8
         
         # Screen dimensions
         self.screen_width = DisplayMetrics.width()
@@ -168,7 +175,7 @@ class Confetti:
             piece['y'] += piece['vy'] * delta_time
             piece['vy'] += self.GRAVITY * delta_time
             piece['rotation'] += piece['spin'] * delta_time
-            piece['scale'] = max(0.3, 1.0 - (piece['age'] / piece['lifetime']) * 0.7)
+            piece['scale'] = max(0.3, 1.0 - (piece['age'] / piece['lifetime']) * 0.7) * piece['size']
             
             # Render
             img = self.confetti_images[piece['img_idx']]
@@ -205,6 +212,15 @@ class Confetti:
                 self.update_timer.delete()
                 self.update_timer = None
     
+    def _piece_size(self):
+        """A new piece's size, relative to the usual one: always 1.0 in the
+        usual mix, mixed in a burst of one picture."""
+        if self.image_src is None:
+            return 1.0
+        if random.randint(1, self.LARGE_ONE_IN) == 1:
+            return random.uniform(*self.LARGE_SIZES)
+        return random.uniform(*self.MIXED_SIZES)
+
     def _spawn_one(self):
         """Spawn a single confetti piece."""
         if not self.is_running:
@@ -227,7 +243,8 @@ class Confetti:
             'age': 0.0,
             'lifetime': random.uniform(5.0, 10.0),  # Long enough to fill 10s
             'rotation': random.uniform(0, 360),
-            'scale': 1.0
+            'scale': 1.0,
+            'size': self._piece_size()
         }
         self.confetti_pieces.append(piece)
         self.used_img_indices.add(idx)

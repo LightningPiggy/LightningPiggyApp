@@ -78,9 +78,44 @@ class TestConfettiPictures(unittest.TestCase):
         wait_for_render(iterations=20)
         shown = [img for img in self.confetti.confetti_images if not img.has_flag(lv.obj.FLAG.HIDDEN)]
         self.assertTrue(len(shown) >= 1)
-        for img in shown:
-            # Shown at the same shrink rule as a 64 px piece: 1/1.5 at most.
-            self.assertTrue(img.get_scale() <= 256 * 2 // 3 + 1, img.get_scale())
+        for p in self.confetti.confetti_pieces:
+            # Shown at the same shrink rule as a 64 px piece, times its size,
+            # and never above the picture's own size.
+            scale = self.confetti.confetti_images[p["img_idx"]].get_scale()
+            self.assertEqual(scale, int(256 * p["scale"] / 1.5))
+            self.assertTrue(scale <= 256, scale)
+
+    def test_head_burst_has_mixed_sizes(self):
+        self.confetti.start(HEAD)
+        wait_for_render(iterations=20)
+        low, high = self.confetti.MIXED_SIZES
+        large_low, large_high = self.confetti.LARGE_SIZES
+        sizes = [p["size"] for p in self.confetti.confetti_pieces]
+        self.assertTrue(len(sizes) >= 10, sizes)
+        for size in sizes:
+            self.assertTrue(low <= size <= high or large_low <= size <= large_high, size)
+        # Spread over the range, not all one size (random, but ten pieces
+        # within a quarter of the range is about 1 in 30000).
+        self.assertTrue(max(sizes) - min(sizes) > (high - low) / 4, sizes)
+        for p in self.confetti.confetti_pieces:
+            # The shrink over a piece's life applies on top of its size.
+            self.assertTrue(p["scale"] <= p["size"], p)
+
+    def test_a_few_heads_are_larger(self):
+        self.confetti.start(HEAD)
+        low, high = self.confetti.MIXED_SIZES
+        large_low, large_high = self.confetti.LARGE_SIZES
+        sizes = [self.confetti._piece_size() for _ in range(400)]
+        large = [size for size in sizes if size > high]
+        for size in large:
+            self.assertTrue(large_low <= size <= large_high, size)
+        # About 400 / 8 = 50; random, so only far off counts as wrong.
+        self.assertTrue(15 <= len(large) <= 100, len(large))
+
+    def test_usual_mix_keeps_one_size(self):
+        self.confetti.start()
+        wait_for_render(iterations=20)
+        self.assertEqual({p["size"] for p in self.confetti.confetti_pieces}, {1.0})
 
     def test_usual_mix_comes_back_after_a_head_burst(self):
         self.confetti.start(HEAD)
