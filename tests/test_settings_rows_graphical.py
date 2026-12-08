@@ -21,6 +21,7 @@ from displaywallet import (
     DenominationSettingsActivity,
     DisplayWallet,
     MainSettingsActivity,
+    WalletSettingsActivity,
     PaymentSoundSettingsActivity,
     PAYMENT_SOUND_OPTIONS,
     _apply_displaywallet_theme,
@@ -220,6 +221,58 @@ class TestMainSettingsRows(unittest.TestCase):
         self.main.startSettingActivity(self._setting("screen_lock"))
         self._visit_customise()
         self.assertEqual(self._row("Screen Lock"), LOCK_OFF)
+
+    def _visit_wallet(self, title, change=None):
+        # Changes are written to the prefs while the wallet screen is open,
+        # as its own setting screens do on Save.
+        row = [s for s in self.main.settings if s.get("title") == title][0]
+        self.main.startSettingActivity(row)
+        _render()
+        self.assertTrue(isinstance(view.screen_stack[-1][0], WalletSettingsActivity))
+        if change:
+            editor = self.prefs.edit()
+            for key, value in change.items():
+                editor.put_string(key, value)
+            editor.commit()
+        view.screen_stack[-1][0].finish()
+        _render()
+        self.assertTrue(view.screen_stack[-1][0] is self.main)
+
+    def test_wallet_row_after_setting_up_the_wallet(self):
+        self._open_settings()
+        self.assertEqual(self._row("Wallet"), "not configured")
+        self._visit_wallet("Wallet", {"wallet_type": "nwc", "nwc_url": "nostr+walletconnect://test"})
+        self.assertEqual(self._row("Wallet"), "Lightning")
+
+    def test_wallet_row_for_the_second_wallet(self):
+        self._put_wallets()
+        self._open_settings()
+        self.assertEqual(self._row("Wallet"), "On-chain")
+        self._visit_customise()
+        self.assertEqual(self._row("Wallet"), "On-chain")
+
+    def test_add_wallet_row_keeps_its_text(self):
+        # Opening slot 2's screen seeds its wallet type; the "Add an
+        # on-chain wallet" row still describes what it adds.
+        editor = self.prefs.edit()
+        editor.put_string("wallet_type", "nwc")
+        editor.put_string("nwc_url", "nostr+walletconnect://test")
+        editor.commit()
+        self._open_settings()
+        hint = self._row("Add an on-chain wallet")
+        self._visit_wallet("Add an on-chain wallet")
+        self.assertEqual(self.prefs.get_string("wallet_type_2"), "onchain")
+        self.assertEqual(self._row("Add an on-chain wallet"), hint)
+        self.assertEqual(self._row("Wallet"), "Lightning")
+
+    def _put_wallets(self):
+        editor = self.prefs.edit()
+        editor.put_string("wallet_type", "nwc")
+        editor.put_string("nwc_url", "nostr+walletconnect://test")
+        editor.put_string("wallet_type_2", "onchain")
+        editor.put_string("onchain_xpub_2", "bc1qtest")
+        editor.put_string("active_wallet_slot", "2")
+        editor.commit()
 
     def test_screen_lock_row_shows_the_saved_value(self):
         editor = self.prefs.edit()
