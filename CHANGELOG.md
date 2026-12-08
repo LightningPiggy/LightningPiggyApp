@@ -1,3 +1,8 @@
+0.8.2
+=====
+- With Payment Sound set to "Biiiit... cooooin!", the confetti on a received payment is a burst of the shouting head instead of the usual confetti pictures, with the same fall, spin and shrink. The heads come in mixed sizes, with a few larger ones. With Random, the heads come only when the Biiiit... cooooin! sound is the one that plays. Every other sound keeps the usual confetti, and Payment Animation "None" still turns the burst off. Switching Payment Animation to Confetti previews the heads too when that sound is chosen
+- A payment that arrived while the previous payment's confetti was still falling (about 15 to 25 seconds after it) left a second confetti timer running for good. From then on every burst was worked out twice per frame, and between bursts the app still woke up 60 times a second, printing "Confetti finished" each time. All bursts now share one timer
+
 0.8.1
 =====
 - Two new heroes in the Lightning Piggy section of the Hero Image picker: McPiggy and McPiggy Drive Through, between Lightning Piggy Love and Lightning Piggy Logo. Both have art in all three sizes (80x100, 120x150 and 160x200), and tapping the hero on the main display cycles through them too
