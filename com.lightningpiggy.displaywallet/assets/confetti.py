@@ -38,6 +38,8 @@ class Confetti:
         self.last_time = time.ticks_ms()
         self.confetti_pieces = []
         self.confetti_images = []
+        self.default_srcs = []  # each image's usual picture, see _use_images
+        self.image_src = None   # the picture every piece shows now, or None for the usual mix
         self.used_img_indices = set()
         self.update_timer = None  # Reference to LVGL timer for frame updates
         
@@ -65,10 +67,12 @@ class Confetti:
             pass
 
         # One icon image
+        src = f"{self.icon_path}icon_64x64.png"
         img = lv.image(lv.layer_top())
-        img.set_src(f"{self.icon_path}icon_64x64.png")
+        img.set_src(src)
         img.add_flag(lv.obj.FLAG.HIDDEN)
         self.confetti_images.append(img)
+        self.default_srcs.append(src)
 
         # Rest are random images from asset_path
         for _ in range(self.max_confetti - 1):
@@ -77,15 +81,33 @@ class Confetti:
             img.set_src(src)
             img.add_flag(lv.obj.FLAG.HIDDEN)
             self.confetti_images.append(img)
-    
-    def start(self):
-        """Start the confetti animation."""
+            self.default_srcs.append(src)
+
+    def _use_images(self, image_src):
+        """Point every piece at image_src, or back at its usual picture for
+        None. Only call it while all pieces are hidden; it does nothing if the
+        pictures are already the ones asked for."""
+        if image_src == self.image_src:
+            return
+        for img, src in zip(self.confetti_images, self.default_srcs):
+            img.set_src(image_src if image_src is not None else src)
+        self.image_src = image_src
+
+    def start(self, image_src=None):
+        """Start the confetti animation.
+
+        image_src: an image path that every piece of this burst shows, such
+        as the Biiiit... cooooin! head; None (the default) for the usual mix
+        of the app icon and the confetti pictures. A burst that is still
+        spawning keeps its pictures.
+        """
         if self.is_running:
             return
         
         self.is_running = True
         self.last_time = time.ticks_ms()
         self._clear_confetti()
+        self._use_images(image_src)
         
         # Staggered spawn control
         self.spawn_timer = 0

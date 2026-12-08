@@ -1,3 +1,7 @@
+0.8.2
+=====
+- With Payment Sound set to "Biiiit... cooooin!", the confetti on a received payment is a burst of the shouting head instead of the usual confetti pictures, with the same fall, spin and shrink. With Random, the heads come only when the Biiiit... cooooin! sound is the one that plays. Every other sound keeps the usual confetti, and Payment Animation "None" still turns the burst off. Switching Payment Animation to Confetti previews the heads too when that sound is chosen
+
 0.8.1
 =====
 - Two new heroes in the Lightning Piggy section of the Hero Image picker: McPiggy and McPiggy Drive Through, between Lightning Piggy Love and Lightning Piggy Logo. Both have art in all three sizes (80x100, 120x150 and 160x200), and tapping the hero on the main display cycles through them too
