@@ -1,3 +1,7 @@
+0.8.1
+=====
+- Two new heroes in the Lightning Piggy section of the Hero Image picker: McPiggy and McPiggy Drive Through, between Lightning Piggy Love and Lightning Piggy Logo. Both have art in all three sizes (80x100, 120x150 and 160x200), and tapping the hero on the main display cycles through them too
+
 0.8.0
 =====
 - Refreshing the transaction list no longer freezes the screen for about 3 seconds on every poll. For 21 transactions on an ESP32-S3 it now takes about 0.1 s (0.5 s when a new payment is saved), down from 3.3 s. The json module was imported again for every transaction, and on the device each of those imports searches the flash

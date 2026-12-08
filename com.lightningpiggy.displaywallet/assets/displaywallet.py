@@ -245,6 +245,8 @@ HERO_SECTIONS = [
     ("Lightning Piggy", [
         ("Lightning Piggy", "lightningpiggy"),
         ("Lightning Piggy Love", "lightningpiggy_love"),
+        ("McPiggy", "mcpiggy"),
+        ("McPiggy Drive Through", "mcpiggy_drive_through"),
         ("Lightning Piggy Logo", "logo"),
     ]),
     ("Family", [

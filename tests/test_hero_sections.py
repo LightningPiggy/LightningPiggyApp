@@ -62,6 +62,15 @@ class TestHeroSections(unittest.TestCase):
             self.assertIn(value, values)
         self.assertEqual(HERO_OPTIONS[0], ("Lightning Piggy", "lightningpiggy"))
 
+    def test_lightning_piggy_section(self):
+        self.assertEqual(dict(HERO_SECTIONS)["Lightning Piggy"], [
+            ("Lightning Piggy", "lightningpiggy"),
+            ("Lightning Piggy Love", "lightningpiggy_love"),
+            ("McPiggy", "mcpiggy"),
+            ("McPiggy Drive Through", "mcpiggy_drive_through"),
+            ("Lightning Piggy Logo", "logo"),
+        ])
+
     def test_rat_and_monkey_not_in_family(self):
         values = [value for _, value in dict(HERO_SECTIONS)["Family"]]
         # MicroPython's unittest has no assertNotIn.
