@@ -306,6 +306,10 @@ class NostrManager:
     # _nwc_before_poll).
     NWC_NIP44_SILENT_POLLS = 3
     RELAY_SILENT_RECONNECT_THRESHOLD = 3
+    # When no relay connects at start, wait this long before trying again,
+    # doubling the wait after each failure up to RELAY_CONNECT_RETRY_MAX_S.
+    RELAY_CONNECT_RETRY_FIRST_S = 30
+    RELAY_CONNECT_RETRY_MAX_S = 300
 
     # State of the silent-NIP-44 fallback and of the first poll, as class
     # defaults so that they exist before __init__ and configure_nwc run.
@@ -1254,30 +1258,43 @@ class NostrManager:
                 logger.warning("NostrManager: still no relays after wait, exiting")
                 return
 
-        await self.relay_manager.open_connections({"cert_reqs": ssl.CERT_NONE})
-        self.connected = False
-        nrconnected = 0
+        retry_s = self.RELAY_CONNECT_RETRY_FIRST_S
+        while True:
+            await self.relay_manager.open_connections({"cert_reqs": ssl.CERT_NONE})
+            self.connected = False
+            nrconnected = 0
 
-        # Wait for at least one *actually* connected relay. On ESP32 the first
-        # SSL handshake often fails and is retried, so counting errored relays
-        # as connected makes us broadcast subscriptions while disconnected.
-        for _ in range(300):
-            await TaskManager.sleep(0.1)
-            nrconnected = self.relay_manager.connected_relays()
+            # Wait for at least one *actually* connected relay. On ESP32 the first
+            # SSL handshake often fails and is retried, so counting errored relays
+            # as connected makes us broadcast subscriptions while disconnected.
+            for _ in range(300):
+                await TaskManager.sleep(0.1)
+                nrconnected = self.relay_manager.connected_relays()
+                if nrconnected > 0 or not self.keep_running:
+                    break
+
             if nrconnected > 0 or not self.keep_running:
                 break
 
-        if nrconnected == 0:
             msg = "Could not connect to any Nostr relay."
             logger.info("NostrManager: %s", msg)
             if self._error_cb:
                 self._error_cb(msg)
-            # Reset lifecycle state so start() can be retried when we come
-            # back online.
-            self.connected = False
-            self._main_task = None
-            self.keep_running = False
-            return
+            # Online, but no relay answers: the relay is down, not the WiFi.
+            # Try again later. Going offline ends this loop through stop(),
+            # and coming back online starts a new one.
+            logger.info("NostrManager: trying the relays again in %s s", retry_s)
+            await self._close_relay_manager()
+            for _ in range(retry_s):
+                await TaskManager.sleep(1)
+                if not self.keep_running:
+                    break
+            if not self.keep_running:
+                break
+            retry_s = min(retry_s * 2, self.RELAY_CONNECT_RETRY_MAX_S)
+            self.relay_manager = RelayManager()
+            for relay in self._default_relays + self._nwc_relays:
+                self.relay_manager.add_relay(relay)
 
         if not self.keep_running:
             return
@@ -1970,6 +1987,22 @@ class NostrManager:
     def _handle_nwc_static_receive_code(self, lud16):
         if self._nwc_notification_cb:
             self._nwc_notification_cb({"static_receive_code": lud16})
+
+    async def _close_relay_manager(self):
+        """Close the relay manager's connections before a retry, and cancel
+        any websocket task that outlives the close (as _reconnect_relay does)."""
+        manager = self.relay_manager
+        try:
+            await manager.close_connections()
+        except Exception as e:
+            logger.warning("NostrManager: close before retry failed: %s", e)
+        for relay in (getattr(manager, 'relays', {}) or {}).values():
+            task = getattr(relay, 'task', None)
+            if task is not None:
+                try:
+                    task.cancel()
+                except Exception:
+                    pass
 
     async def _reconnect_relay(self):
         """Watchdog reconnect: close, wait, reopen, re-subscribe."""
