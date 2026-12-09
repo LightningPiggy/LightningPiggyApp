@@ -1,3 +1,7 @@
+0.8.2
+=====
+- Nostr Wallet Connect: if the wallet's relay didn't answer when the app connected to it (at start, or when WiFi came back), the app gave up and only tried again after WiFi dropped and came back. With WiFi up the whole time, the wallet never refreshed again, even after the relay recovered, and the ⚡ turned red. The app now tries the relay again after 30 seconds, then waits twice as long each time, up to 5 minutes, until the relay answers. Found on 9 December 2026, during a three-hour relay.primal.net outage
+
 0.8.1
 =====
 - Two new heroes in the Lightning Piggy section of the Hero Image picker: McPiggy and McPiggy Drive Through, between Lightning Piggy Love and Lightning Piggy Logo. Both have art in all three sizes (80x100, 120x150 and 160x200), and tapping the hero on the main display cycles through them too
