@@ -380,6 +380,13 @@ _PAYMENT_SOUND_FILES = {
 }
 _SOUND_DIR = "apps/com.lightningpiggy.displaywallet/res/sounds/"
 
+# A sound can bring its own confetti: when it is the sound that plays, every
+# piece of the burst is this picture (in res/drawable-mdpi/) instead of the
+# usual confetti. Sounds not listed keep the usual confetti.
+_PAYMENT_SOUND_CONFETTI = {
+    "bitcoin": "confetti_bitcoin_shout.png",
+}
+
 # MP3 sounds need MicroPythonOS 0.22.0 or later, the first release with an
 # MP3 decoder. On older firmware the picker asks for a firmware update
 # instead of selecting one, and Random leaves them out (with every sound an
@@ -454,29 +461,51 @@ def _payment_sound_output(audio):
     return audio.find_output_by_kind("i2s")
 
 
+def _resolve_payment_sound(setting, choice=None, release=None):
+    """The `payment_sound` value for one payment: "random" becomes one of
+    the sounds this firmware can play ("off" if none can), anything else is
+    returned unchanged.
+
+    `choice` is the picker used for "random" (defaults to random.choice);
+    injected so tests can pin the outcome. `release` is the MicroPythonOS
+    release to check MP3 support against (defaults to the running one).
+    """
+    if setting != "random":
+        return setting
+    if release is None:
+        release = _os_release()
+    if choice is None:
+        import random
+        choice = random.choice
+    playable = sorted(v for v in _PAYMENT_SOUND_FILES if _sound_playable(v, release))
+    if not playable:
+        return "off"
+    return choice(playable)
+
+
 def _pick_payment_sound(setting, choice=None, release=None):
     """Map the `payment_sound` pref to a sound filename, or None for silence.
 
-    `choice` is the picker used for "random" (defaults to random.choice);
-    injected so tests can pin the outcome. Unknown values are treated as
-    "off" so a stale/typo'd pref never crashes the payment path.
+    "random" picks one sound, see _resolve_payment_sound. Unknown values are
+    treated as "off" so a stale/typo'd pref never crashes the payment path.
     """
     # `release` is the MicroPythonOS release to check MP3 support against
     # (defaults to the running one); a sound it cannot play means silence.
     if release is None:
         release = _os_release()
-    if setting == "random":
-        if choice is None:
-            import random
-            choice = random.choice
-        playable = sorted(v for v in _PAYMENT_SOUND_FILES if _sound_playable(v, release))
-        if not playable:
-            return None
-        setting = choice(playable)
+    setting = _resolve_payment_sound(setting, choice, release)
     if not _sound_playable(setting, release):
         return None
     name = _PAYMENT_SOUND_FILES.get(setting)
     return (_SOUND_DIR + name) if name else None
+
+
+def _payment_confetti_image(sound):
+    """Filename (in res/drawable-mdpi/) of the picture every confetti piece
+    shows for this sound, or None for the usual confetti. Pass the sound
+    that plays, with "random" already resolved: "random" itself gets the
+    usual confetti."""
+    return _PAYMENT_SOUND_CONFETTI.get(sound)
 
 
 def _slot_suffix(slot):
@@ -3069,12 +3098,28 @@ class DisplayWallet(Activity):
     def _payment_animation_enabled(self):
         return _payment_animation_enabled(self.prefs.get_string("payment_animation", "confetti"))
 
+    def _start_confetti(self, sound):
+        """Start a confetti burst for `sound`, the payment sound that plays
+        ("random" already resolved): the Biiiit... cooooin! sound gets a
+        burst of its head, every other sound the usual confetti."""
+        name = _payment_confetti_image(sound)
+        self.confetti.start(self.ASSET_PATH + name if name else None)
+
+    def _celebrate_payment(self):
+        """Confetti and sound for a received payment. The sound is chosen
+        once, so with "random" the confetti follows the sound that plays."""
+        sound = _resolve_payment_sound(self.prefs.get_string("payment_sound", "off"))
+        if self._payment_animation_enabled():
+            self._start_confetti(sound)
+        self._play_payment_sound(sound)
+
     def _on_payment_animation_changed(self, new_value):
         # Preview: switching confetti on fires one burst so the choice is
         # visible right away (the stock radio screen reports after Save).
+        # No sound plays here, so "random" previews the usual confetti.
         if _payment_animation_enabled(new_value) and self.confetti:
             try:
-                self.confetti.start()
+                self._start_confetti(self.prefs.get_string("payment_sound", "off"))
             except Exception as e:
                 print(f"confetti preview failed: {e}")
 
@@ -3380,9 +3425,7 @@ class DisplayWallet(Activity):
             self.fullscreenqr.finish()
 
         if sats_added > 0:
-            if self._payment_animation_enabled():
-                self.confetti.start()
-            self._play_payment_sound()
+            self._celebrate_payment()
 
         balance = self.wallet.last_known_balance
         print(f"balance: {balance}")
