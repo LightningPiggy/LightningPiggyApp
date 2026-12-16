@@ -310,6 +310,10 @@ class NostrManager:
     # doubling the wait after each failure up to RELAY_CONNECT_RETRY_MAX_S.
     RELAY_CONNECT_RETRY_FIRST_S = 30
     RELAY_CONNECT_RETRY_MAX_S = 300
+    # Set when the manager is configured again (a new wallet connection, a
+    # wallet switch, the app reopened) while it has no relay yet: skip the
+    # rest of the wait.
+    _relay_retry_now = False
 
     # State of the silent-NIP-44 fallback and of the first poll, as class
     # defaults so that they exist before __init__ and configure_nwc run.
@@ -1199,6 +1203,7 @@ class NostrManager:
 
     def _ensure_main_task(self):
         if self._main_task is not None:
+            self._relay_retry_now = True
             return
         self._main_task = TaskManager.create_task(self._run())
 
@@ -1260,6 +1265,7 @@ class NostrManager:
 
         retry_s = self.RELAY_CONNECT_RETRY_FIRST_S
         while True:
+            self._relay_retry_now = False
             await self.relay_manager.open_connections({"cert_reqs": ssl.CERT_NONE})
             self.connected = False
             nrconnected = 0
@@ -1286,12 +1292,17 @@ class NostrManager:
             logger.info("NostrManager: trying the relays again in %s s", retry_s)
             await self._close_relay_manager()
             for _ in range(retry_s):
+                if self._relay_retry_now:
+                    break
                 await TaskManager.sleep(1)
                 if not self.keep_running:
                     break
             if not self.keep_running:
                 break
-            retry_s = min(retry_s * 2, self.RELAY_CONNECT_RETRY_MAX_S)
+            if self._relay_retry_now:
+                retry_s = self.RELAY_CONNECT_RETRY_FIRST_S
+            else:
+                retry_s = min(retry_s * 2, self.RELAY_CONNECT_RETRY_MAX_S)
             self.relay_manager = RelayManager()
             for relay in self._default_relays + self._nwc_relays:
                 self.relay_manager.add_relay(relay)

@@ -30,6 +30,11 @@ import nostr_service
 from nostr_service import NostrManager
 
 RELAY = "wss://relay.example.com"
+OTHER_RELAY = "wss://other.example.com"
+
+
+def _nwc_url(relay):
+    return "nostr+walletconnect://" + "2" * 64 + "?relay=" + relay + "&secret=" + "1" * 64
 
 
 class _FakeRelay:
@@ -65,6 +70,12 @@ class _FakeRelayManager:
     async def close_connections(self):
         self.closed = True
 
+    def add_subscription(self, sub_id, filters):
+        pass
+
+    def publish_message(self, message):
+        pass
+
     def connected_relays(self):
         return sum(1 for relay in self.relays.values() if relay.connected)
 
@@ -74,17 +85,23 @@ class _FakeRelayManager:
 
 class _FakeTaskManager:
     """Sleeping advances `now` (seconds). Once the manager is connected, or
-    the virtual clock passes `stop_at`, it stops the manager."""
+    the virtual clock passes `stop_at`, it stops the manager. At `act_at` it
+    calls `action` once, as if the user did something in the app."""
 
-    def __init__(self, mgr, stop_at=None):
+    def __init__(self, mgr, stop_at=None, act_at=None, action=None):
         self.mgr = mgr
         self.stop_at = stop_at
+        self.act_at = act_at
+        self.action = action
         self.now = 0.0
         # Virtual time of each open_connections attempt.
         self.attempt_times = []
 
     async def sleep(self, s):
         self.now += s
+        if self.act_at is not None and self.now >= self.act_at:
+            self.act_at = None
+            self.action()
         if self.mgr.connected:
             self.mgr.keep_running = False
         if self.stop_at is not None and self.now >= self.stop_at:
@@ -119,8 +136,8 @@ class TestRelayRetry(unittest.TestCase):
     def tearDown(self):
         nostr_service.RelayManager, nostr_service.TaskManager, nostr_service.TimeZone = self._orig
 
-    def _run(self, stop_at=None):
-        tm = _FakeTaskManager(self.mgr, stop_at)
+    def _run(self, stop_at=None, act_at=None, action=None):
+        tm = _FakeTaskManager(self.mgr, stop_at, act_at, action)
         nostr_service.TaskManager = tm
         orig_open = _FakeRelayManager.open_connections
 
@@ -169,6 +186,48 @@ class TestRelayRetry(unittest.TestCase):
         self.assertEqual(_FakeRelayManager.attempts, 1)
         # It noticed within a second.
         self.assertTrue(tm.now < 47)
+
+    def _run_with_connection(self, act_at, action, connect_on):
+        # The running manager has its main task, so configuring it again
+        # must not start a second one (the fake TaskManager has no
+        # create_task, so trying to would fail).
+        self.mgr._main_task = True
+        self.mgr.configure_nwc(_nwc_url(RELAY))
+        _FakeRelayManager.connect_on = connect_on
+        return self._run(act_at=act_at, action=action)
+
+    def test_new_connection_during_the_wait_is_tried_right_away(self):
+        # Attempts at 0, 60, 150 and 300 s fail; 10 s into the 240 s wait
+        # after the fourth, the user saves a connection on another relay.
+        tm = self._run_with_connection(
+            340, lambda: self.mgr.configure_nwc(_nwc_url(OTHER_RELAY)), 5)
+        self.assertTrue(self.mgr.connected)
+        self.assertEqual([round(t) for t in tm.attempt_times[:4]], [0, 60, 150, 300])
+        self.assertEqual(len(tm.attempt_times), 5)
+        self.assertTrue(tm.attempt_times[4] - 340 <= 2, tm.attempt_times)
+        self.assertEqual(list(self.mgr.relay_manager.relays), [OTHER_RELAY])
+
+    def test_same_connection_during_the_wait_is_tried_right_away(self):
+        # What opening the app again does: the same connection once more.
+        tm = self._run_with_connection(
+            340, lambda: self.mgr.configure_nwc(_nwc_url(RELAY)), 5)
+        self.assertTrue(self.mgr.connected)
+        self.assertTrue(tm.attempt_times[4] - 340 <= 2, tm.attempt_times)
+
+    def test_new_connection_during_an_attempt_skips_the_wait(self):
+        # Saved 10 s into the first attempt's 30 s connect wait, which still
+        # runs to its end with the old relay.
+        tm = self._run_with_connection(
+            10, lambda: self.mgr.configure_nwc(_nwc_url(OTHER_RELAY)), 2)
+        self.assertTrue(self.mgr.connected)
+        self.assertEqual([round(t) for t in tm.attempt_times], [0, 30])
+        self.assertEqual(list(self.mgr.relay_manager.relays), [OTHER_RELAY])
+
+    def test_waits_start_at_30_s_again_after_a_new_connection(self):
+        tm = self._run_with_connection(
+            340, lambda: self.mgr.configure_nwc(_nwc_url(OTHER_RELAY)), 7)
+        gaps = [round(b - a) for a, b in zip(tm.attempt_times[4:], tm.attempt_times[5:])]
+        self.assertEqual(gaps, [30 + 30, 30 + 60])
 
     def test_no_retry_once_connected(self):
         _FakeRelayManager.connect_on = 1
