@@ -32,6 +32,16 @@ def _image_path():
     return "M:apps/com.lightningpiggy.displaywallet/res/drawable-mdpi/" + ZOOM["image"]
 
 
+class TestZoomPicture(unittest.TestCase):
+    def test_indexed_png_of_the_expected_size(self):
+        import struct
+        with open(_image_path()[2:], "rb") as f:
+            head = f.read(26)
+        self.assertEqual(head[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual(struct.unpack(">II", head[16:24]), (222, 358))
+        self.assertEqual(head[25], 3)  # indexed-palette, see docs/assets.md
+
+
 class TestZoomMaths(unittest.TestCase):
     def test_progress_runs_from_0_to_1_and_holds(self):
         self.assertEqual(zoom_progress(0, 1000, 100), 0.0)

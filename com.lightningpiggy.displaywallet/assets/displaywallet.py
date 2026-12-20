@@ -381,13 +381,6 @@ _PAYMENT_SOUND_FILES = {
 }
 _SOUND_DIR = "apps/com.lightningpiggy.displaywallet/res/sounds/"
 
-# A sound can bring its own confetti: when it is the sound that plays, every
-# piece of the burst is this picture (in res/drawable-mdpi/) instead of the
-# usual confetti. Sounds not listed keep the usual confetti.
-_PAYMENT_SOUND_CONFETTI = {
-    "bitcoin": "confetti_bitcoin_shout.png",
-}
-
 # A sound can bring a head zoom (see piggy_head_zoom.py) instead of confetti,
 # as long as the sound itself: the picture in res/drawable-mdpi/, the places
 # in it (the head's centre, the mouth's centre, and the sizes around the mouth
@@ -515,14 +508,6 @@ def _pick_payment_sound(setting, choice=None, release=None):
         return None
     name = _PAYMENT_SOUND_FILES.get(setting)
     return (_SOUND_DIR + name) if name else None
-
-
-def _payment_confetti_image(sound):
-    """Filename (in res/drawable-mdpi/) of the picture every confetti piece
-    shows for this sound, or None for the usual confetti. Pass the sound
-    that plays, with "random" already resolved: "random" itself gets the
-    usual confetti."""
-    return _PAYMENT_SOUND_CONFETTI.get(sound)
 
 
 def _slot_suffix(slot):
@@ -3133,8 +3118,7 @@ class DisplayWallet(Activity):
         if zoom:
             self._start_head_zoom(zoom)
             return
-        name = _payment_confetti_image(sound)
-        self.confetti.start(self.ASSET_PATH + name if name else None)
+        self.confetti.start()
 
     def _start_head_zoom(self, zoom):
         if self.head_zoom is None:
@@ -3144,8 +3128,8 @@ class DisplayWallet(Activity):
         self.head_zoom.start()
 
     def _celebrate_payment(self):
-        """Confetti and sound for a received payment. The sound is chosen
-        once, so with "random" the confetti follows the sound that plays."""
+        """Animation and sound for a received payment. The sound is chosen
+        once, so with "random" the animation follows the sound that plays."""
         sound = _resolve_payment_sound(self.prefs.get_string("payment_sound", "off"))
         if self._payment_animation_enabled():
             self._start_confetti(sound)

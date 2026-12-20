@@ -11,7 +11,6 @@ Usage:
     MPOS_HOME=/path/to/MicroPythonOS bash tests/unittest.sh tests/test_payment_confetti.py
 """
 
-import struct
 import sys
 import unittest
 
@@ -22,23 +21,12 @@ from displaywallet import (
     DisplayWallet,
     PAYMENT_SOUND_OPTIONS,
     _PAYMENT_SOUND_FILES,
-    _payment_confetti_image,
     _pick_payment_sound,
     _resolve_payment_sound,
 )
 
-HEAD = "confetti_bitcoin_shout.png"
 NEW_FIRMWARE = "0.22.0"
 OLD_FIRMWARE = "0.21.0"
-
-
-def _app_dir():
-    """The app under test: next to the assets folder that the test runner
-    puts on sys.path (absolute on desktop, relative on device)."""
-    for p in sys.path:
-        if p.endswith("com.lightningpiggy.displaywallet/assets"):
-            return p[:-len("assets")]
-    return "apps/com.lightningpiggy.displaywallet/"
 
 
 class _Prefs:
@@ -50,13 +38,13 @@ class _Prefs:
 
 
 class _Confetti:
-    """Records each burst's image_src (None = the usual confetti)."""
+    """Records each burst (None = the usual confetti)."""
 
     def __init__(self):
         self.starts = []
 
-    def start(self, image_src=None):
-        self.starts.append(image_src)
+    def start(self):
+        self.starts.append(None)
 
 
 class _Zoom:
@@ -152,29 +140,6 @@ class TestResolvePaymentSound(unittest.TestCase):
         for value in _PAYMENT_SOUND_FILES:
             self.assertEqual(_pick_payment_sound("random", lambda seq: value, NEW_FIRMWARE),
                              _pick_payment_sound(value, release=NEW_FIRMWARE))
-
-
-class TestConfettiImageForSound(unittest.TestCase):
-    def test_bitcoin_gets_the_head(self):
-        self.assertEqual(_payment_confetti_image("bitcoin"), HEAD)
-
-    def test_other_sounds_get_the_usual_confetti(self):
-        for value in _other_sounds() + ["moo", "", None]:
-            self.assertIsNone(_payment_confetti_image(value), value)
-
-    def test_unresolved_random_gets_the_usual_confetti(self):
-        self.assertIsNone(_payment_confetti_image("random"))
-
-    def test_head_is_an_indexed_png_outside_the_confetti_folder(self):
-        # Outside res/drawable-mdpi/confetti/, so the usual confetti mix,
-        # which picks from every PNG in that folder, never shows the head.
-        with open(_app_dir() + "res/drawable-mdpi/" + HEAD, "rb") as f:
-            head = f.read(26)
-        self.assertEqual(head[:8], b"\x89PNG\r\n\x1a\n")
-        self.assertEqual(struct.unpack(">II", head[16:24]), (80, 100))
-        self.assertEqual(head[25], 3)  # indexed-palette, see docs/assets.md
-        import os
-        self.assertFalse(HEAD in os.listdir(_app_dir() + "res/drawable-mdpi/confetti"))
 
 
 class TestCelebratePayment(unittest.TestCase):
