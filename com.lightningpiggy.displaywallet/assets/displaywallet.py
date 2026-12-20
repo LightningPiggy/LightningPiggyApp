@@ -5,6 +5,7 @@ import lvgl as lv
 from mpos import Activity, add_focus_border, AppearanceManager, Intent, ConnectivityManager, MposKeyboard, NumberFormat, DisplayMetrics, SharedPreferences, SettingsActivity, TaskManager, WidgetAnimator, FontManager
 
 from confetti import Confetti
+from piggy_head_zoom import HeadZoom
 from fullscreen_qr import FullscreenQR
 from payment import Payment
 import piggy_hero_camera
@@ -385,6 +386,22 @@ _SOUND_DIR = "apps/com.lightningpiggy.displaywallet/res/sounds/"
 # usual confetti. Sounds not listed keep the usual confetti.
 _PAYMENT_SOUND_CONFETTI = {
     "bitcoin": "confetti_bitcoin_shout.png",
+}
+
+# A sound can bring a head zoom (see piggy_head_zoom.py) instead of confetti,
+# as long as the sound itself: the picture in res/drawable-mdpi/, the places
+# in it (the head's centre, the mouth's centre, and the sizes around the mouth
+# of the opening that shows only its inside and of the close-up without any
+# see-through pixels), and the sound's length in ms.
+_PAYMENT_SOUND_ZOOM = {
+    "bitcoin": {
+        "image": "zoom_bitcoin_shout.png",
+        "centre": (111, 179),
+        "mouth": (114, 250),
+        "opening": (58, 39),
+        "closeup": (150, 100),
+        "duration": 8665,
+    },
 }
 
 # MP3 sounds need MicroPythonOS 0.22.0 or later, the first release with an
@@ -1689,6 +1706,7 @@ class DisplayWallet(Activity):
     # confetti:
     confetti = None
     confetti_duration = 15000
+    head_zoom = None
     ICON_PATH = "M:apps/com.lightningpiggy.displaywallet/"
     ASSET_PATH = ICON_PATH + "res/drawable-mdpi/"
     CONFETTI_ASSET_PATH = ASSET_PATH + "confetti/"
@@ -2408,6 +2426,10 @@ class DisplayWallet(Activity):
         if self.wallet and leaving_app:
             self.wallet.stop() # don't stop the wallet for fullscreen QR or settings
         if leaving_app:
+            # The zoom covers the whole screen, so it must not follow the
+            # user out of the app.
+            if self.head_zoom:
+                self.head_zoom.stop()
             # Restore the OS-level theme so the launcher and other apps see the
             # user's OS preference unmodified (our theme override only applies
             # while displaywallet is foregrounded).
@@ -2432,6 +2454,8 @@ class DisplayWallet(Activity):
             except Exception:
                 pass
             self._stale_timer = None
+        if self.head_zoom:
+            self.head_zoom.stop()
         # would be good to cleanup lv.layer_top() of those confetti images
 
     # ---- ESP32 BOOT button (GPIO0) handling ----------------------------------
@@ -3099,11 +3123,22 @@ class DisplayWallet(Activity):
         return _payment_animation_enabled(self.prefs.get_string("payment_animation", "confetti"))
 
     def _start_confetti(self, sound):
-        """Start a confetti burst for `sound`, the payment sound that plays
+        """Start the animation for `sound`, the payment sound that plays
         ("random" already resolved): the Biiiit... cooooin! sound gets a
-        burst of its head, every other sound the usual confetti."""
+        zoom into its head's mouth, every other sound the usual confetti."""
+        zoom = _PAYMENT_SOUND_ZOOM.get(sound)
+        if zoom:
+            self._start_head_zoom(zoom)
+            return
         name = _payment_confetti_image(sound)
         self.confetti.start(self.ASSET_PATH + name if name else None)
+
+    def _start_head_zoom(self, zoom):
+        if self.head_zoom is None:
+            self.head_zoom = HeadZoom(
+                self.ASSET_PATH + zoom["image"], zoom["centre"], zoom["mouth"],
+                zoom["opening"], zoom["closeup"], zoom["duration"])
+        self.head_zoom.start()
 
     def _celebrate_payment(self):
         """Confetti and sound for a received payment. The sound is chosen

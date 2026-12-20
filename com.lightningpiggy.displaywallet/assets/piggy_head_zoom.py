@@ -1,0 +1,171 @@
+import math
+import time
+
+import lvgl as lv
+
+from mpos import DisplayMetrics
+
+
+def zoom_progress(elapsed_ms, duration_ms, hold_ms):
+    """How far the zoom is, 0.0 to 1.0. It starts a little faster than it
+    ends, so the head is not a dot for long, and reaches 1.0 hold_ms before
+    the end and stays there, so the last picture is seen before it goes."""
+    grow_ms = duration_ms - hold_ms
+    if elapsed_ms >= grow_ms:
+        return 1.0
+    return max(0.0, elapsed_ms / grow_ms) ** 0.75
+
+
+def zoom_scales(screen_w, screen_h, opening):
+    """(first, last) LVGL scales, 256 = the picture's own size: from a dot
+    to the mouth's opening (w, h in picture pixels) covering the screen."""
+    last = max(screen_w / opening[0], screen_h / opening[1]) * 256
+    return 4.0, last
+
+
+def zoom_frame(progress, scales, centre, mouth):
+    """(scale, x, y) at `progress`. The scale grows by the same factor
+    for every step of progress, which looks like a steady approach. (x, y) is the point of the
+    picture that sits in the middle of the screen: the head's centre at
+    first, gliding to the mouth as the head fills the screen."""
+    first, last = scales
+    scale = first * math.exp(math.log(last / first) * progress)
+    glide = min(1.0, max(0.0, (progress - 0.3) / 0.4))
+    glide = glide * glide * (3 - 2 * glide)
+    x = centre[0] + (mouth[0] - centre[0]) * glide
+    y = centre[1] + (mouth[1] - centre[1]) * glide
+    return int(scale), int(x + 0.5), int(y + 0.5)
+
+
+class HeadZoom:
+    """A head that grows from a dot in the middle of the screen until only
+    the inside of its mouth shows, then disappears."""
+
+    FRAME_MS = 33
+    # A frame that takes longer than this switches off LVGL's smoothing of
+    # enlarged pictures, which doubles the time a full-screen frame takes on
+    # an ESP32-S3.
+    SLOW_FRAME_MS = 120
+    # The close-up of the mouth is enlarged this much, smoothly, up front.
+    CLOSEUP_ZOOM = 3
+
+    def __init__(self, image_src, centre, mouth, opening, closeup, duration, hold=350):
+        """
+        image_src: LVGL path of the head picture.
+        centre, mouth: points in that picture, the middle of the head and
+            the middle of the mouth's opening.
+        opening: (w, h) around `mouth` that shows only the inside of the mouth.
+        closeup: (w, h) around `mouth` without any see-through pixels. Once
+            it covers the screen, only this part is drawn.
+        duration: milliseconds from the dot to the end, as long as the sound.
+        hold: the last milliseconds, which show the inside of the mouth.
+        """
+        self.image_src = image_src
+        self.centre = centre
+        self.mouth = mouth
+        self.opening = opening
+        self.closeup = closeup
+        self.duration = duration
+        self.hold = hold
+        self.is_running = False
+        self._img = None
+        self._timer = None
+        self._start = 0
+        self._last = 0
+        self._closeup_dsc = None
+        self._closeup_buf = None
+        self._in_closeup = False
+
+    def start(self):
+        """Start the zoom. One that is still running carries on.
+
+        The pictures are made ready before the clock starts (about a second
+        the first time on an ESP32-S3), so a sound started right after this
+        call runs in step with the zoom."""
+        if self.is_running:
+            return
+        self._screen = (DisplayMetrics.width(), DisplayMetrics.height())
+        self._scales = zoom_scales(self._screen[0], self._screen[1], self.opening)
+        self._make_closeup()
+        self._img = lv.image(lv.layer_top())
+        self._img.set_src(self.image_src)
+        self._in_closeup = False
+        self._start = self._last = time.ticks_ms()
+        self.is_running = True
+        self._show(0.0)
+        self._timer = lv.timer_create(self._update, self.FRAME_MS, None)
+
+    def stop(self):
+        """End the zoom now and go back to the normal screen."""
+        self.is_running = False
+        if self._timer:
+            self._timer.delete()
+            self._timer = None
+        if self._img:
+            self._img.delete()
+            self._img = None
+        # Only after the image is gone: LVGL draws straight from these bytes.
+        self._closeup_dsc = None
+        self._closeup_buf = None
+
+    def _make_closeup(self):
+        """Draw the enlarged mouth into memory. This also unpacks the PNG,
+        which LVGL then keeps. Without enough memory there is no close-up
+        and the head picture is used to the end."""
+        zoom = self.CLOSEUP_ZOOM
+        w, h = self.closeup[0] * zoom, self.closeup[1] * zoom
+        box = None
+        try:
+            buf = bytearray(w * h * 2)
+            box = lv.obj(lv.layer_top())
+            box.add_flag(lv.obj.FLAG.HIDDEN)
+            box.remove_style_all()
+            box.remove_flag(lv.obj.FLAG.SCROLLABLE)
+            box.set_size(w, h)
+            img = lv.image(box)
+            img.set_src(self.image_src)
+            img.set_pivot(*self.mouth)
+            img.set_pos(w // 2 - self.mouth[0], h // 2 - self.mouth[1])
+            img.set_scale(256 * zoom)
+            dsc = lv.image_dsc_t()
+            if lv.snapshot_take_to_buf(box, lv.COLOR_FORMAT.RGB565, dsc, buf, len(buf)) == lv.RESULT.OK:
+                self._closeup_buf = buf
+                self._closeup_dsc = dsc
+        except Exception as e:
+            print(f"head zoom: no close-up: {e}")
+        if box:
+            box.delete()
+
+    def _covers_screen(self, scale):
+        return (self.closeup[0] * scale >= self._screen[0] * 256
+                and self.closeup[1] * scale >= self._screen[1] * 256)
+
+    def _show(self, progress):
+        scale, x, y = zoom_frame(progress, self._scales, self.centre, self.mouth)
+        if (self._closeup_dsc and not self._in_closeup
+                and (x, y) == tuple(self.mouth) and self._covers_screen(scale)):
+            self._in_closeup = True
+            self._img.set_src(self._closeup_dsc)
+        if self._in_closeup:
+            x = self.closeup[0] * self.CLOSEUP_ZOOM // 2
+            y = self.closeup[1] * self.CLOSEUP_ZOOM // 2
+            scale //= self.CLOSEUP_ZOOM
+        self._img.set_pivot(x, y)
+        self._img.set_pos(self._screen[0] // 2 - x, self._screen[1] // 2 - y)
+        self._img.set_scale(scale)
+
+    def _update(self, timer):
+        now = time.ticks_ms()
+        elapsed = time.ticks_diff(now, self._start)
+        if elapsed >= self.duration:
+            self.stop()
+            return
+        progress = zoom_progress(elapsed, self.duration, self.hold)
+        # The last picture stands still, so it can be smooth on any board.
+        slow = time.ticks_diff(now, self._last) > self.SLOW_FRAME_MS
+        if progress >= 1.0:
+            self._img.set_antialias(True)
+        elif slow:
+            self._img.set_antialias(False)
+        self._last = now
+        self._show(progress)
