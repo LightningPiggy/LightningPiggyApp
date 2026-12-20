@@ -382,13 +382,15 @@ _PAYMENT_SOUND_FILES = {
 _SOUND_DIR = "apps/com.lightningpiggy.displaywallet/res/sounds/"
 
 # A sound can bring a head zoom (see piggy_head_zoom.py) instead of confetti,
-# as long as the sound itself: the picture in res/drawable-mdpi/, the places
+# as long as the sound itself: the picture in res/drawable-mdpi/ and its size,
+# the places
 # in it (the head's centre, the mouth's centre, and the sizes around the mouth
 # of the opening that shows only its inside and of the close-up without any
 # see-through pixels), and the sound's length in ms.
 _PAYMENT_SOUND_ZOOM = {
     "bitcoin": {
         "image": "zoom_bitcoin_shout.png",
+        "size": (222, 358),
         "centre": (111, 179),
         "mouth": (114, 250),
         "opening": (58, 39),
@@ -3113,29 +3115,41 @@ class DisplayWallet(Activity):
     def _start_confetti(self, sound):
         """Start the animation for `sound`, the payment sound that plays
         ("random" already resolved): the Biiiit... cooooin! sound gets a
-        zoom into its head's mouth, every other sound the usual confetti."""
+        zoom into its head's mouth, every other sound the usual confetti.
+        A zoom that can't start (too little memory) falls back to confetti.
+        Returns True for a zoom."""
         zoom = _PAYMENT_SOUND_ZOOM.get(sound)
-        if zoom:
-            self._start_head_zoom(zoom)
-            return
+        if zoom and self._start_head_zoom(zoom):
+            return True
         self.confetti.start()
+        return False
 
     def _start_head_zoom(self, zoom):
-        if self.head_zoom is None:
-            self.head_zoom = HeadZoom(
-                self.ASSET_PATH + zoom["image"], zoom["centre"], zoom["mouth"],
-                zoom["opening"], zoom["closeup"], zoom["duration"])
-        self.head_zoom.start()
+        """Start (or restart) the head zoom; False if it didn't start."""
+        try:
+            if self.head_zoom is None:
+                self.head_zoom = HeadZoom(
+                    self.ASSET_PATH + zoom["image"], zoom["size"], zoom["centre"],
+                    zoom["mouth"], zoom["opening"], zoom["closeup"], zoom["duration"])
+            if not self.head_zoom.start():
+                return False
+        except Exception as e:
+            print(f"head zoom failed: {e}")
+            return False
+        # Confetti from an earlier payment would keep falling under the
+        # zoom, drawn for nothing.
+        if self.confetti:
+            self.confetti.stop()
+            self.confetti._clear_confetti()
+        return True
 
     def _celebrate_payment(self):
         """Animation and sound for a received payment. The sound is chosen
         once, so with "random" the animation follows the sound that plays."""
         sound = _resolve_payment_sound(self.prefs.get_string("payment_sound", "off"))
-        if self._payment_animation_enabled():
-            self._start_confetti(sound)
+        zoom = self._payment_animation_enabled() and self._start_confetti(sound)
         player = self._play_payment_sound(sound)
-        if self.head_zoom:
-            # Does nothing unless the zoom is running.
+        if zoom:
             self.head_zoom.follow(player)
 
     def _on_payment_animation_changed(self, new_value):

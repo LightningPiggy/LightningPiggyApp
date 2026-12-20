@@ -46,6 +46,12 @@ class _Confetti:
     def start(self):
         self.starts.append(None)
 
+    def stop(self):
+        self.stops = getattr(self, "stops", 0) + 1
+
+    def _clear_confetti(self):
+        self.cleared = getattr(self, "cleared", 0) + 1
+
 
 class _Zoom:
     """Counts the head zooms."""
@@ -53,9 +59,13 @@ class _Zoom:
     def __init__(self):
         self.starts = 0
         self.followed = []
+        self.fits = True
 
     def start(self):
+        if not self.fits:
+            return False
         self.starts += 1
+        return True
 
     def follow(self, player):
         self.followed.append(player)
@@ -154,6 +164,24 @@ class TestCelebratePayment(unittest.TestCase):
         dw = _Wallet("bitcoin")
         dw._celebrate_payment()
         self.assertEqual(dw.head_zoom.followed, ["player of bitcoin"])
+
+    def test_zoom_clears_earlier_confetti(self):
+        dw = _Wallet("bitcoin")
+        dw._celebrate_payment()
+        self.assertEqual((dw.confetti.stops, dw.confetti.cleared), (1, 1))
+
+    def test_zoom_without_memory_falls_back_to_confetti(self):
+        dw = _Wallet("bitcoin")
+        dw.head_zoom.fits = False
+        dw._celebrate_payment()
+        self.assertEqual(dw.confetti.starts, [None])
+        self.assertEqual(dw.head_zoom.followed, [])
+        self.assertEqual(dw.sounds, ["bitcoin"])
+
+    def test_confetti_sound_is_not_followed(self):
+        dw = _Wallet("oink")
+        dw._celebrate_payment()
+        self.assertEqual(dw.head_zoom.followed, [])
 
     def test_other_sounds_burst_the_usual_confetti(self):
         for value in _other_sounds() + ["moo"]:
