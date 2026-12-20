@@ -3100,7 +3100,8 @@ class DisplayWallet(Activity):
     def _play_payment_sound(self, setting=None):
         """Play the configured payment sound. Never raises: no speaker, a
         missing file, or an older MPOS without AudioManager just means
-        silence, the balance update must not be affected."""
+        silence, the balance update must not be affected. Returns the
+        player, or None for silence."""
         try:
             if setting is None:
                 setting = self.prefs.get_string("payment_sound", "off")
@@ -3111,11 +3112,13 @@ class DisplayWallet(Activity):
             output = _payment_sound_output(AudioManager)
             if output is None:
                 return
-            AudioManager.player(
+            player = AudioManager.player(
                 file_path=path,
                 stream_type=AudioManager.STREAM_NOTIFICATION,
                 output=output,
-            ).start()
+            )
+            player.start()
+            return player
         except Exception as e:
             print(f"payment sound failed: {e}")
 
@@ -3146,7 +3149,10 @@ class DisplayWallet(Activity):
         sound = _resolve_payment_sound(self.prefs.get_string("payment_sound", "off"))
         if self._payment_animation_enabled():
             self._start_confetti(sound)
-        self._play_payment_sound(sound)
+        player = self._play_payment_sound(sound)
+        if self.head_zoom:
+            # Does nothing unless the zoom is running.
+            self.head_zoom.follow(player)
 
     def _on_payment_animation_changed(self, new_value):
         # Preview: switching confetti on fires one burst so the choice is

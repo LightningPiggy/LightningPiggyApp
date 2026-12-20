@@ -61,6 +61,14 @@ class TestZoomMaths(unittest.TestCase):
             self.assertTrue(ZOOM["opening"][1] * (scale + 2) / 256 >= screen[1])
 
 
+class _Player:
+    def __init__(self):
+        self.playing = True
+
+    def is_playing(self):
+        return self.playing
+
+
 class TestHeadZoom(unittest.TestCase):
     def setUp(self):
         self.before = lv.layer_top().get_child_count()
@@ -89,6 +97,35 @@ class TestHeadZoom(unittest.TestCase):
         self.assertEqual(self.zoom._img.get_src_width(), ZOOM["closeup"][0] * HeadZoom.CLOSEUP_ZOOM)
         self.zoom.stop()
         self.assertIsNone(self.zoom._closeup_buf)
+
+    def _run(self, ms):
+        end = time.ticks_add(time.ticks_ms(), ms)
+        while time.ticks_diff(end, time.ticks_ms()) > 0:
+            wait_for_render(iterations=1)
+            time.sleep_ms(10)
+
+    def test_waits_for_a_late_sound(self):
+        player = _Player()
+        self.zoom.start()
+        self.zoom.follow(player)
+        self._run(700)
+        self.assertTrue(self.zoom.is_running)
+        player.playing = False
+        self._run(200)
+        self.assertFalse(self.zoom.is_running)
+
+    def test_does_not_wait_forever(self):
+        self.zoom.MAX_WAIT_MS = 200
+        self.zoom.start()
+        self.zoom.follow(_Player())
+        self._run(900)
+        self.assertFalse(self.zoom.is_running)
+
+    def test_silent_zoom_ends_on_time(self):
+        self.zoom.start()
+        self.zoom.follow(None)
+        self._run(600)
+        self.assertFalse(self.zoom.is_running)
 
     def test_second_start_while_running_is_ignored(self):
         self.zoom.start()

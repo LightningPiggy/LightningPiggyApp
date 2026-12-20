@@ -37,6 +37,17 @@ def zoom_frame(progress, scales, centre, mouth):
     return int(scale), int(x + 0.5), int(y + 0.5)
 
 
+def sound_needs_pauses():
+    """True on firmware where back-to-back screen updates starve the sound
+    player, so that the sound stutters. Firmware with mpos.audio.playback_turn
+    (MicroPythonOS#449) shares the time between them itself."""
+    try:
+        import mpos.audio.playback_turn  # noqa: F401
+    except ImportError:
+        return True
+    return False
+
+
 class HeadZoom:
     """A head that grows from a dot in the middle of the screen until only
     the inside of its mouth shows, then disappears."""
@@ -46,6 +57,11 @@ class HeadZoom:
     # enlarged pictures, which doubles the time a full-screen frame takes on
     # an ESP32-S3.
     SLOW_FRAME_MS = 120
+    # Free time after each frame for the sound player, see sound_needs_pauses.
+    # Longer pauses don't help the sound, they only cost frames.
+    SOUND_PAUSE_MS = 10
+    # How long the last picture waits for a sound that runs late.
+    MAX_WAIT_MS = 3000
     # The close-up of the mouth is enlarged this much, smoothly, up front.
     CLOSEUP_ZOOM = 3
 
@@ -75,6 +91,8 @@ class HeadZoom:
         self._closeup_dsc = None
         self._closeup_buf = None
         self._in_closeup = False
+        self._player = None
+        self._pauses = False
 
     def start(self):
         """Start the zoom. One that is still running carries on.
@@ -90,14 +108,24 @@ class HeadZoom:
         self._img = lv.image(lv.layer_top())
         self._img.set_src(self.image_src)
         self._in_closeup = False
+        self._player = None
+        self._pauses = False
         self._start = self._last = time.ticks_ms()
         self.is_running = True
         self._show(0.0)
         self._timer = lv.timer_create(self._update, self.FRAME_MS, None)
 
+    def follow(self, player):
+        """Stay until this sound (an AudioManager player) has finished, and
+        leave it enough time to play without stuttering."""
+        if self.is_running and player is not None:
+            self._player = player
+            self._pauses = sound_needs_pauses()
+
     def stop(self):
         """End the zoom now and go back to the normal screen."""
         self.is_running = False
+        self._player = None
         if self._timer:
             self._timer.delete()
             self._timer = None
@@ -136,6 +164,14 @@ class HeadZoom:
         if box:
             box.delete()
 
+    def _sound_still_playing(self, elapsed):
+        if self._player is None or elapsed >= self.duration + self.MAX_WAIT_MS:
+            return False
+        try:
+            return bool(self._player.is_playing())
+        except Exception:
+            return False
+
     def _covers_screen(self, scale):
         return (self.closeup[0] * scale >= self._screen[0] * 256
                 and self.closeup[1] * scale >= self._screen[1] * 256)
@@ -158,7 +194,8 @@ class HeadZoom:
         now = time.ticks_ms()
         elapsed = time.ticks_diff(now, self._start)
         if elapsed >= self.duration:
-            self.stop()
+            if not self._sound_still_playing(elapsed):
+                self.stop()
             return
         progress = zoom_progress(elapsed, self.duration, self.hold)
         # The last picture stands still, so it can be smooth on any board.
@@ -169,3 +206,8 @@ class HeadZoom:
             self._img.set_antialias(False)
         self._last = now
         self._show(progress)
+        if self._pauses:
+            # Draw now, to know when the frame is done and the pause starts.
+            lv.refr_now(None)
+            took = time.ticks_diff(time.ticks_ms(), now)
+            self._timer.set_period(max(self.FRAME_MS, took + self.SOUND_PAUSE_MS))

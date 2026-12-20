@@ -64,9 +64,13 @@ class _Zoom:
 
     def __init__(self):
         self.starts = 0
+        self.followed = []
 
     def start(self):
         self.starts += 1
+
+    def follow(self, player):
+        self.followed.append(player)
 
 
 class _QR:
@@ -95,6 +99,7 @@ class _Wallet(DisplayWallet):
 
     def _play_payment_sound(self, setting=None):
         self.sounds.append(setting)
+        return "player of " + str(setting)
 
 
 def _other_sounds():
@@ -179,6 +184,11 @@ class TestCelebratePayment(unittest.TestCase):
         self.assertEqual(dw.confetti.starts, [])
         self.assertEqual(dw.head_zoom.starts, 1)
         self.assertEqual(dw.sounds, ["bitcoin"])
+
+    def test_zoom_follows_the_sound(self):
+        dw = _Wallet("bitcoin")
+        dw._celebrate_payment()
+        self.assertEqual(dw.head_zoom.followed, ["player of bitcoin"])
 
     def test_other_sounds_burst_the_usual_confetti(self):
         for value in _other_sounds() + ["moo"]:
