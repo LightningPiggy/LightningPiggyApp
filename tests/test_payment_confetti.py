@@ -1,9 +1,9 @@
 """
 Unit tests for the confetti that goes with the payment sound.
 
-With the Biiiit... cooooin! sound, every piece of a received payment's
-confetti burst is the shouting head (res/drawable-mdpi/confetti_bitcoin_shout.png);
-every other sound keeps the usual confetti. "Random" is resolved once per
+With the Biiiit... cooooin! sound, a received payment shows the head zoom
+(piggy_head_zoom.py) instead of confetti; every other sound keeps the usual
+confetti. "Random" is resolved once per
 payment, so the confetti follows the sound that actually plays. The
 Payment Animation setting still decides whether there is a burst at all.
 
@@ -11,7 +11,6 @@ Usage:
     MPOS_HOME=/path/to/MicroPythonOS bash tests/unittest.sh tests/test_payment_confetti.py
 """
 
-import struct
 import sys
 import unittest
 
@@ -22,23 +21,12 @@ from displaywallet import (
     DisplayWallet,
     PAYMENT_SOUND_OPTIONS,
     _PAYMENT_SOUND_FILES,
-    _payment_confetti_image,
     _pick_payment_sound,
     _resolve_payment_sound,
 )
 
-HEAD = "confetti_bitcoin_shout.png"
 NEW_FIRMWARE = "0.22.0"
 OLD_FIRMWARE = "0.21.0"
-
-
-def _app_dir():
-    """The app under test: next to the assets folder that the test runner
-    puts on sys.path (absolute on desktop, relative on device)."""
-    for p in sys.path:
-        if p.endswith("com.lightningpiggy.displaywallet/assets"):
-            return p[:-len("assets")]
-    return "apps/com.lightningpiggy.displaywallet/"
 
 
 class _Prefs:
@@ -50,13 +38,37 @@ class _Prefs:
 
 
 class _Confetti:
-    """Records each burst's image_src (None = the usual confetti)."""
+    """Records each burst (None = the usual confetti)."""
 
     def __init__(self):
         self.starts = []
 
-    def start(self, image_src=None):
-        self.starts.append(image_src)
+    def start(self):
+        self.starts.append(None)
+
+    def stop(self):
+        self.stops = getattr(self, "stops", 0) + 1
+
+    def _clear_confetti(self):
+        self.cleared = getattr(self, "cleared", 0) + 1
+
+
+class _Zoom:
+    """Counts the head zooms."""
+
+    def __init__(self):
+        self.starts = 0
+        self.followed = []
+        self.fits = True
+
+    def start(self):
+        if not self.fits:
+            return False
+        self.starts += 1
+        return True
+
+    def follow(self, player):
+        self.followed.append(player)
 
 
 class _QR:
@@ -78,12 +90,14 @@ class _Wallet(DisplayWallet):
             data["payment_animation"] = animation
         self.prefs = _Prefs(data)
         self.confetti = _Confetti()
+        self.head_zoom = _Zoom()
         self.fullscreenqr = _QR()
         self.wallet = _NoBalanceYet()
         self.sounds = []
 
     def _play_payment_sound(self, setting=None):
         self.sounds.append(setting)
+        return "player of " + str(setting)
 
 
 def _other_sounds():
@@ -138,35 +152,36 @@ class TestResolvePaymentSound(unittest.TestCase):
                              _pick_payment_sound(value, release=NEW_FIRMWARE))
 
 
-class TestConfettiImageForSound(unittest.TestCase):
-    def test_bitcoin_gets_the_head(self):
-        self.assertEqual(_payment_confetti_image("bitcoin"), HEAD)
-
-    def test_other_sounds_get_the_usual_confetti(self):
-        for value in _other_sounds() + ["moo", "", None]:
-            self.assertIsNone(_payment_confetti_image(value), value)
-
-    def test_unresolved_random_gets_the_usual_confetti(self):
-        self.assertIsNone(_payment_confetti_image("random"))
-
-    def test_head_is_an_indexed_png_outside_the_confetti_folder(self):
-        # Outside res/drawable-mdpi/confetti/, so the usual confetti mix,
-        # which picks from every PNG in that folder, never shows the head.
-        with open(_app_dir() + "res/drawable-mdpi/" + HEAD, "rb") as f:
-            head = f.read(26)
-        self.assertEqual(head[:8], b"\x89PNG\r\n\x1a\n")
-        self.assertEqual(struct.unpack(">II", head[16:24]), (80, 100))
-        self.assertEqual(head[25], 3)  # indexed-palette, see docs/assets.md
-        import os
-        self.assertFalse(HEAD in os.listdir(_app_dir() + "res/drawable-mdpi/confetti"))
-
-
 class TestCelebratePayment(unittest.TestCase):
-    def test_bitcoin_bursts_heads(self):
+    def test_bitcoin_zooms_the_head(self):
         dw = _Wallet("bitcoin")
         dw._celebrate_payment()
-        self.assertEqual(dw.confetti.starts, [DisplayWallet.ASSET_PATH + HEAD])
+        self.assertEqual(dw.confetti.starts, [])
+        self.assertEqual(dw.head_zoom.starts, 1)
         self.assertEqual(dw.sounds, ["bitcoin"])
+
+    def test_zoom_follows_the_sound(self):
+        dw = _Wallet("bitcoin")
+        dw._celebrate_payment()
+        self.assertEqual(dw.head_zoom.followed, ["player of bitcoin"])
+
+    def test_zoom_clears_earlier_confetti(self):
+        dw = _Wallet("bitcoin")
+        dw._celebrate_payment()
+        self.assertEqual((dw.confetti.stops, dw.confetti.cleared), (1, 1))
+
+    def test_zoom_without_memory_falls_back_to_confetti(self):
+        dw = _Wallet("bitcoin")
+        dw.head_zoom.fits = False
+        dw._celebrate_payment()
+        self.assertEqual(dw.confetti.starts, [None])
+        self.assertEqual(dw.head_zoom.followed, [])
+        self.assertEqual(dw.sounds, ["bitcoin"])
+
+    def test_confetti_sound_is_not_followed(self):
+        dw = _Wallet("oink")
+        dw._celebrate_payment()
+        self.assertEqual(dw.head_zoom.followed, [])
 
     def test_other_sounds_burst_the_usual_confetti(self):
         for value in _other_sounds() + ["moo"]:
@@ -187,8 +202,8 @@ class TestCelebratePayment(unittest.TestCase):
             dw = _Wallet("random")
             with _RandomPicks(value):
                 dw._celebrate_payment()
-            expected = DisplayWallet.ASSET_PATH + HEAD if value == "bitcoin" else None
-            self.assertEqual(dw.confetti.starts, [expected], value)
+            self.assertEqual(dw.confetti.starts, [] if value == "bitcoin" else [None], value)
+            self.assertEqual(dw.head_zoom.starts, 1 if value == "bitcoin" else 0, value)
             # The resolved sound is played, not "random" again (which
             # could pick a different one).
             self.assertEqual(dw.sounds, [value], value)
@@ -208,33 +223,38 @@ class TestCelebratePayment(unittest.TestCase):
         dw = _Wallet("bitcoin", animation="none")
         dw._celebrate_payment()
         self.assertEqual(dw.confetti.starts, [])
+        self.assertEqual(dw.head_zoom.starts, 0)
         self.assertEqual(dw.sounds, ["bitcoin"])
 
-    def test_animation_confetti_bursts_heads(self):
+    def test_animation_confetti_zooms_the_head(self):
         dw = _Wallet("bitcoin", animation="confetti")
         dw._celebrate_payment()
-        self.assertEqual(dw.confetti.starts, [DisplayWallet.ASSET_PATH + HEAD])
+        self.assertEqual(dw.confetti.starts, [])
+        self.assertEqual(dw.head_zoom.starts, 1)
 
     def test_received_payment_celebrates(self):
         dw = _Wallet("bitcoin")
         dw.balance_updated_cb(sats_added=21)
-        self.assertEqual(dw.confetti.starts, [DisplayWallet.ASSET_PATH + HEAD])
+        self.assertEqual(dw.confetti.starts, [])
+        self.assertEqual(dw.head_zoom.starts, 1)
         self.assertEqual(dw.sounds, ["bitcoin"])
 
     def test_no_new_sats_no_celebration(self):
         dw = _Wallet("bitcoin")
         dw.balance_updated_cb(sats_added=0)
         self.assertEqual(dw.confetti.starts, [])
+        self.assertEqual(dw.head_zoom.starts, 0)
         self.assertEqual(dw.sounds, [])
 
 
 class TestAnimationPreview(unittest.TestCase):
     """Switching Payment Animation to Confetti previews one silent burst."""
 
-    def test_bitcoin_previews_heads(self):
+    def test_bitcoin_previews_the_zoom(self):
         dw = _Wallet("bitcoin")
         dw._on_payment_animation_changed("confetti")
-        self.assertEqual(dw.confetti.starts, [DisplayWallet.ASSET_PATH + HEAD])
+        self.assertEqual(dw.confetti.starts, [])
+        self.assertEqual(dw.head_zoom.starts, 1)
         self.assertEqual(dw.sounds, [])
 
     def test_random_and_other_sounds_preview_the_usual_confetti(self):
@@ -247,6 +267,7 @@ class TestAnimationPreview(unittest.TestCase):
         dw = _Wallet("bitcoin")
         dw._on_payment_animation_changed("none")
         self.assertEqual(dw.confetti.starts, [])
+        self.assertEqual(dw.head_zoom.starts, 0)
 
 
 if __name__ == "__main__":

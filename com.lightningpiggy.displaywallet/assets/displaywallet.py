@@ -5,6 +5,7 @@ import lvgl as lv
 from mpos import Activity, add_focus_border, AppearanceManager, Intent, ConnectivityManager, MposKeyboard, NumberFormat, DisplayMetrics, SharedPreferences, SettingsActivity, TaskManager, WidgetAnimator, FontManager
 
 from confetti import Confetti
+from piggy_head_zoom import HeadZoom
 from fullscreen_qr import FullscreenQR
 from payment import Payment
 import piggy_hero_camera
@@ -380,11 +381,22 @@ _PAYMENT_SOUND_FILES = {
 }
 _SOUND_DIR = "apps/com.lightningpiggy.displaywallet/res/sounds/"
 
-# A sound can bring its own confetti: when it is the sound that plays, every
-# piece of the burst is this picture (in res/drawable-mdpi/) instead of the
-# usual confetti. Sounds not listed keep the usual confetti.
-_PAYMENT_SOUND_CONFETTI = {
-    "bitcoin": "confetti_bitcoin_shout.png",
+# A sound can bring a head zoom (see piggy_head_zoom.py) instead of confetti,
+# as long as the sound itself: the picture in res/drawable-mdpi/ and its size,
+# the places
+# in it (the head's centre, the mouth's centre, and the sizes around the mouth
+# of the opening that shows only its inside and of the close-up without any
+# see-through pixels), and the sound's length in ms.
+_PAYMENT_SOUND_ZOOM = {
+    "bitcoin": {
+        "image": "zoom_bitcoin_shout.png",
+        "size": (222, 358),
+        "centre": (111, 179),
+        "mouth": (114, 250),
+        "opening": (58, 39),
+        "closeup": (150, 100),
+        "duration": 8665,
+    },
 }
 
 # MP3 sounds need MicroPythonOS 0.22.0 or later, the first release with an
@@ -498,14 +510,6 @@ def _pick_payment_sound(setting, choice=None, release=None):
         return None
     name = _PAYMENT_SOUND_FILES.get(setting)
     return (_SOUND_DIR + name) if name else None
-
-
-def _payment_confetti_image(sound):
-    """Filename (in res/drawable-mdpi/) of the picture every confetti piece
-    shows for this sound, or None for the usual confetti. Pass the sound
-    that plays, with "random" already resolved: "random" itself gets the
-    usual confetti."""
-    return _PAYMENT_SOUND_CONFETTI.get(sound)
 
 
 def _slot_suffix(slot):
@@ -1689,6 +1693,7 @@ class DisplayWallet(Activity):
     # confetti:
     confetti = None
     confetti_duration = 15000
+    head_zoom = None
     ICON_PATH = "M:apps/com.lightningpiggy.displaywallet/"
     ASSET_PATH = ICON_PATH + "res/drawable-mdpi/"
     CONFETTI_ASSET_PATH = ASSET_PATH + "confetti/"
@@ -2408,6 +2413,10 @@ class DisplayWallet(Activity):
         if self.wallet and leaving_app:
             self.wallet.stop() # don't stop the wallet for fullscreen QR or settings
         if leaving_app:
+            # The zoom covers the whole screen, so it must not follow the
+            # user out of the app.
+            if self.head_zoom:
+                self.head_zoom.stop()
             # Restore the OS-level theme so the launcher and other apps see the
             # user's OS preference unmodified (our theme override only applies
             # while displaywallet is foregrounded).
@@ -2432,6 +2441,8 @@ class DisplayWallet(Activity):
             except Exception:
                 pass
             self._stale_timer = None
+        if self.head_zoom:
+            self.head_zoom.stop()
         # would be good to cleanup lv.layer_top() of those confetti images
 
     # ---- ESP32 BOOT button (GPIO0) handling ----------------------------------
@@ -3076,7 +3087,8 @@ class DisplayWallet(Activity):
     def _play_payment_sound(self, setting=None):
         """Play the configured payment sound. Never raises: no speaker, a
         missing file, or an older MPOS without AudioManager just means
-        silence, the balance update must not be affected."""
+        silence, the balance update must not be affected. Returns the
+        player, or None for silence."""
         try:
             if setting is None:
                 setting = self.prefs.get_string("payment_sound", "off")
@@ -3087,11 +3099,13 @@ class DisplayWallet(Activity):
             output = _payment_sound_output(AudioManager)
             if output is None:
                 return
-            AudioManager.player(
+            player = AudioManager.player(
                 file_path=path,
                 stream_type=AudioManager.STREAM_NOTIFICATION,
                 output=output,
-            ).start()
+            )
+            player.start()
+            return player
         except Exception as e:
             print(f"payment sound failed: {e}")
 
@@ -3099,19 +3113,44 @@ class DisplayWallet(Activity):
         return _payment_animation_enabled(self.prefs.get_string("payment_animation", "confetti"))
 
     def _start_confetti(self, sound):
-        """Start a confetti burst for `sound`, the payment sound that plays
+        """Start the animation for `sound`, the payment sound that plays
         ("random" already resolved): the Biiiit... cooooin! sound gets a
-        burst of its head, every other sound the usual confetti."""
-        name = _payment_confetti_image(sound)
-        self.confetti.start(self.ASSET_PATH + name if name else None)
+        zoom into its head's mouth, every other sound the usual confetti.
+        A zoom that can't start (too little memory) falls back to confetti.
+        Returns True for a zoom."""
+        zoom = _PAYMENT_SOUND_ZOOM.get(sound)
+        if zoom and self._start_head_zoom(zoom):
+            return True
+        self.confetti.start()
+        return False
+
+    def _start_head_zoom(self, zoom):
+        """Start (or restart) the head zoom; False if it didn't start."""
+        try:
+            if self.head_zoom is None:
+                self.head_zoom = HeadZoom(
+                    self.ASSET_PATH + zoom["image"], zoom["size"], zoom["centre"],
+                    zoom["mouth"], zoom["opening"], zoom["closeup"], zoom["duration"])
+            if not self.head_zoom.start():
+                return False
+        except Exception as e:
+            print(f"head zoom failed: {e}")
+            return False
+        # Confetti from an earlier payment would keep falling under the
+        # zoom, drawn for nothing.
+        if self.confetti:
+            self.confetti.stop()
+            self.confetti._clear_confetti()
+        return True
 
     def _celebrate_payment(self):
-        """Confetti and sound for a received payment. The sound is chosen
-        once, so with "random" the confetti follows the sound that plays."""
+        """Animation and sound for a received payment. The sound is chosen
+        once, so with "random" the animation follows the sound that plays."""
         sound = _resolve_payment_sound(self.prefs.get_string("payment_sound", "off"))
-        if self._payment_animation_enabled():
-            self._start_confetti(sound)
-        self._play_payment_sound(sound)
+        zoom = self._payment_animation_enabled() and self._start_confetti(sound)
+        player = self._play_payment_sound(sound)
+        if zoom:
+            self.head_zoom.follow(player)
 
     def _on_payment_animation_changed(self, new_value):
         # Preview: switching confetti on fires one burst so the choice is
