@@ -817,6 +817,13 @@ def _screen_lock_label(prefs):
     return "Off - tapping changes display"
 
 
+def _combined_balance_label(prefs):
+    """What the Combined Balance row in Settings shows for the saved value."""
+    if prefs.get_string("combined_balance", "off") == "on":
+        return "On - Lightning + On-chain in both wallets"
+    return "Off - each wallet shows its own balance"
+
+
 def _wallet_row_label(prefs, slot):
     """What the Wallet row in Settings shows: the slot's wallet type."""
     return _friendly_wallet_type(prefs.get_string("wallet_type" + _slot_suffix(slot), "not configured"))
@@ -986,7 +993,7 @@ class MainSettingsActivity(SettingsActivity):
 
     def startSettingActivity(self, setting):
         """Override to handle inline-toggle settings (screen lock,
-        switch-active-wallet)."""
+        combined balance, switch-active-wallet)."""
         key = setting.get("key")
         if key == "screen_lock":
             current = self.prefs.get_string("screen_lock", "off")
@@ -997,6 +1004,15 @@ class MainSettingsActivity(SettingsActivity):
             value_label = setting.get("value_label")
             if value_label:
                 value_label.set_text(_screen_lock_label(self.prefs))
+        elif key == "combined_balance":
+            # DisplayWallet.onResume picks the change up.
+            current = self.prefs.get_string("combined_balance", "off")
+            editor = self.prefs.edit()
+            editor.put_string("combined_balance", "on" if current == "off" else "off")
+            editor.commit()
+            value_label = setting.get("value_label")
+            if value_label:
+                value_label.set_text(_combined_balance_label(self.prefs))
         elif key == "__switch_active_wallet":
             # Flip the active wallet slot and drop back to the main display so
             # the user sees the switch happen. The actual wallet swap is
@@ -1654,6 +1670,12 @@ class HeroImageSettingsActivity(Activity):
 class DisplayWallet(Activity):
 
     wallet = None
+    # Combined Balance: the wallet in the slot that isn't on screen, kept
+    # running for its balance only. See _sync_other_wallet.
+    _other_wallet = None
+    _other_wallet_key = None  # its _wallet_config_key, None while nothing is added
+    _other_balance = None  # its last known balance, None until there is one
+    _other_success_ts = None  # like _last_success_ts, for the other wallet
     _custom_hero = None  # the user's own hero image while it shows (load_hero_image)
     receive_qr_data = None
     destination = None
@@ -2249,6 +2271,7 @@ class DisplayWallet(Activity):
                     _prev_type, _new_type))
                 config_changed_old_wallet = self.wallet
                 config_changed_old_wallet.stop()
+                self._stop_other_wallet()
                 self.wallet = None
                 self._active_wallet_key = None
                 # Drop cached display state so _apply_qr_theme's tail (which
@@ -2303,6 +2326,7 @@ class DisplayWallet(Activity):
                 return
             if self.wallet and self.wallet.is_running():
                 # Wallet already running — just redisplay, no re-fetch
+                self._sync_other_wallet()
                 if hasattr(self, '_last_balance'):
                     self.display_balance(self._last_balance)
                 if self.wallet.payment_list and len(self.wallet.payment_list) > 0:
@@ -2366,7 +2390,7 @@ class DisplayWallet(Activity):
             slot = "1"
         return slot, _slot_suffix(slot)
 
-    def _wallet_config_key(self):
+    def _wallet_config_key(self, slot=None):
         """Tuple uniquely identifying the active wallet's config. Changes
         to any of these prefs invalidate the running wallet — onResume uses
         this to detect when the user changed settings (or flipped the active
@@ -2387,8 +2411,13 @@ class DisplayWallet(Activity):
         Only the active slot's override is included — changes to the
         inactive slot's override shouldn't restart the running wallet.
         The inactive slot's override takes effect on next slot switch
-        (which re-reads prefs in went_online)."""
-        slot, s = self._active_slot_and_suffix()
+        (which re-reads prefs in went_online).
+
+        `slot` gives the key of that slot instead of the active one."""
+        if slot is None:
+            slot, s = self._active_slot_and_suffix()
+        else:
+            s = _slot_suffix(slot)
         wt = self.prefs.get_string("wallet_type" + s)
         if wt == "lnbits":
             return (wt, slot,
@@ -2413,6 +2442,7 @@ class DisplayWallet(Activity):
         if self.wallet and leaving_app:
             self.wallet.stop() # don't stop the wallet for fullscreen QR or settings
         if leaving_app:
+            self._stop_other_wallet()
             # The zoom covers the whole screen, so it must not follow the
             # user out of the app.
             if self.head_zoom:
@@ -2596,6 +2626,7 @@ class DisplayWallet(Activity):
         Settings round-trip (e.g. by the BOOT button)."""
         if self.wallet:
             self.wallet.stop()
+        self._stop_other_wallet()
         self.wallet = None
         self._active_wallet_key = None
         if hasattr(self, '_last_balance'):
@@ -2771,6 +2802,9 @@ class DisplayWallet(Activity):
             # is already communicating state.
             self._set_stale_indicator(None)
             return
+        # A combined balance is as old as the older of its two halves.
+        if self._other_wallet_key is not None and self._other_success_ts is not None:
+            last = min(last, self._other_success_ts)
         elapsed = time.time() - last
         if elapsed >= self.STALE_ERROR_THRESHOLD_S:
             tier = 'error'
@@ -2837,6 +2871,7 @@ class DisplayWallet(Activity):
             # changes" flicker).
             if getattr(self, '_active_wallet_key', None) is None:
                 self._active_wallet_key = self._wallet_config_key()
+            self._sync_other_wallet()
             return
         slot, s = self._active_slot_and_suffix()
         wallet_type = self.prefs.get_string("wallet_type" + s)
@@ -2844,6 +2879,10 @@ class DisplayWallet(Activity):
             self.show_welcome_screen()
             return # nothing is configured, nothing to do
         self.show_wallet_screen()
+        # Know the other wallet's cached balance before painting. This also
+        # stops the other wallet if it is the one about to become active:
+        # two running NWCWallets would share NostrManager's callbacks.
+        self._sync_other_wallet(run=False)
         # Paint from cache before constructing the wallet, so the user sees
         # last-known data immediately. Fingerprint mismatch (config change)
         # returns nothing painted and we fall through to the spinner.
@@ -2920,6 +2959,91 @@ class DisplayWallet(Activity):
         # doesn't take this as a positional arg to keep the signature
         # stable for existing callers; DisplayWallet attaches it after.
         self.wallet.poll_success_cb = self._note_successful_update
+        self._sync_other_wallet()
+
+    # ---- Combined Balance ----------------------------------------------------
+
+    def _slot_to_add(self):
+        """The slot whose balance is added to the active wallet's: the other
+        one, or None when Combined Balance is off or no wallet is set up
+        there."""
+        if self.prefs.get_string("combined_balance", "off") != "on":
+            return None
+        slot, _ = self._active_slot_and_suffix()
+        other = "1" if slot == "2" else "2"
+        return other if self._slot_has_credentials(other) else None
+
+    def _sync_other_wallet(self, run=True):
+        """Bring the other wallet in line with the settings: load its cached
+        balance when it is new here, stop it when it is no longer wanted, and
+        start it if `run` and it isn't running yet."""
+        slot = self._slot_to_add()
+        key = self._wallet_config_key(slot) if slot else None
+        if key != self._other_wallet_key:
+            self._stop_other_wallet()
+            self._other_wallet_key = key
+            self._other_balance = None
+            self._other_success_ts = None
+            if key:
+                creds_fp, qr_fp = wallet_cache.compute_fingerprints(key[0], self.prefs, slot=slot)
+                cached = wallet_cache.load_slot(
+                    wallet_cache.compute_slot_key(key[0], slot), creds_fp, qr_fp)
+                self._other_balance = cached["balance"]
+                self._other_success_ts = cached["last_updated"]
+        if key and run and self._other_wallet is None:
+            self._start_other_wallet(key[0], slot)
+
+    def _start_other_wallet(self, wallet_type, slot):
+        s = _slot_suffix(slot)
+        try:
+            if wallet_type == "lnbits":
+                other = LNBitsWallet(
+                    self.prefs.get_string("lnbits_url" + s),
+                    self.prefs.get_string("lnbits_readkey" + s))
+            elif wallet_type == "nwc":
+                other = NWCWallet(self.prefs.get_string("nwc_url" + s))
+                other.static_receive_code = ensure_lightning_prefix(
+                    wallet_cache.nwc_receive_override(self.prefs, s))
+                other.PAYMENTS_TO_SHOW = self._payments_to_show(s)
+            else:
+                other = OnchainWallet(
+                    self.prefs.get_string("onchain_xpub" + s),
+                    blockbook_url=self.prefs.get_string("onchain_blockbook_url" + s) or None)
+        except Exception as e:
+            print("Combined Balance: couldn't initialize the other wallet: {}".format(e))
+            return
+        other.balance_only = True
+        other.slot_key = wallet_cache.compute_slot_key(wallet_type, slot)
+        other.creds_fingerprint, other.qr_fingerprint = \
+            wallet_cache.compute_fingerprints(wallet_type, self.prefs, slot=slot)
+        self._other_wallet = other
+        # A fresh start, as _reset_stale_tracking does for the active wallet.
+        self._other_success_ts = time.time()
+        other.start(self._other_balance_updated_cb, None, None, self._other_error_cb)
+        other.poll_success_cb = self._note_other_success
+
+    def _stop_other_wallet(self):
+        if self._other_wallet:
+            self._other_wallet.stop()
+            self._other_wallet = None
+
+    def _other_balance_updated_cb(self, sats_added=0):
+        """The other wallet's balance is known or changed: redraw the sum. No
+        confetti or sound: those belong to the wallet on screen, whose
+        payments list shows what came in."""
+        if self._other_wallet is None:
+            return
+        self._other_balance = self._other_wallet.last_known_balance
+        if hasattr(self, '_last_balance'):
+            self.display_balance(self._last_balance)
+
+    def _note_other_success(self):
+        self._other_success_ts = time.time()
+        self._refresh_stale_indicator()
+
+    def _other_error_cb(self, error):
+        print("Combined Balance: the other wallet reports: {}".format(error))
+        self._refresh_stale_indicator()
 
     def went_offline(self):
         # Check the ACTIVE slot's wallet_type, not slot 1's: a user with slot 2
@@ -2932,6 +3056,11 @@ class DisplayWallet(Activity):
             return
         if self.wallet:
             self.wallet.stop()
+        self._stop_other_wallet()
+        self._sync_other_wallet(run=False)
+        if hasattr(self, '_last_balance'):
+            # Combined Balance may have been switched while offline.
+            self.display_balance(self._last_balance)
         # Cold-boot-offline path: the app just launched and WiFi isn't up
         # yet, so went_online hasn't run. Paint from cache here too so the
         # user still sees their last-known balance/QR while offline.
@@ -3233,13 +3362,15 @@ class DisplayWallet(Activity):
     PAYMENTS_TO_SHOW_MAX = 42  # keep below UniqueSortedList.MAX_ITEMS (50)
     PAYMENTS_TO_SHOW_DEFAULT = 21
 
-    def _payments_to_show(self):
+    def _payments_to_show(self, s=None):
         """Return the active slot's `payments_to_show` setting as an int,
         clamped to [PAYMENTS_TO_SHOW_MIN, PAYMENTS_TO_SHOW_MAX]. Falls
         back to PAYMENTS_TO_SHOW_DEFAULT (21) when the pref is empty,
         unset, or non-numeric — keeps the wallet usable even if the
-        user types nonsense into the text field."""
-        _, s = self._active_slot_and_suffix()
+        user types nonsense into the text field. `s` is the suffix of
+        another slot to read instead."""
+        if s is None:
+            _, s = self._active_slot_and_suffix()
         raw = self.prefs.get_string("payments_to_show" + s, "")
         try:
             n = int(raw) if raw else self.PAYMENTS_TO_SHOW_DEFAULT
@@ -3409,7 +3540,16 @@ class DisplayWallet(Activity):
         self.update_payments_label_font()
 
     def display_balance(self, balance):
+         """Show `balance`, the active wallet's own balance. With Combined
+         Balance on, the other wallet's is added here, at the last moment, so
+         `_last_balance` and the count-up animation stay the active wallet's."""
          self._last_balance = balance
+         other_unknown = False
+         if self._other_wallet_key is not None:
+             if self._other_balance is None:
+                 other_unknown = True
+             else:
+                 balance += self._other_balance
          # Slot-aware denom read: slot 1 uses `balance_denomination`,
          # slot 2 uses `balance_denomination_2` (multi-wallet).
          _, s = self._active_slot_and_suffix()
@@ -3450,6 +3590,10 @@ class DisplayWallet(Activity):
              # pre-split single-string behaviour (everything in the big font).
              number_text = str(balance)
              unit_text = ""
+         if other_unknown:
+             # Not the whole sum yet: say so, instead of passing off one
+             # wallet's balance as the combined one.
+             unit_text += " + " + lv.SYMBOL.REFRESH
          self.balance_label.set_text(number_text)
          self.balance_unit_label.set_text(unit_text)
          # Re-align the unit label every time we update because the number
@@ -3643,6 +3787,13 @@ class DisplayWallet(Activity):
         # and we shouldn't flip the row to "Switch to On-chain" until
         # there's actually a wallet there to switch to.
         other_configured = self._slot_has_credentials(other_slot)
+        if other_configured and self._slot_has_credentials(active_slot_int):
+            # Two wallets to add up. Goes above Screen Lock.
+            settings_rows.insert(2, {
+                "title": "Combined Balance", "key": "combined_balance", "activity_class": True,
+                "placeholder": _combined_balance_label(self.prefs),
+                "_label": _combined_balance_label,
+            })
         if not other_configured:
             # No second wallet yet — offer to set one up. Slot 2 is locked
             # to on-chain (the wallet-type radio in WalletSettingsActivity

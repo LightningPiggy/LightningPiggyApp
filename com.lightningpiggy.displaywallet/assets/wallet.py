@@ -91,6 +91,13 @@ class Wallet:
     # alongside it.
     payments_refetch_wanted = False
 
+    # Set by DisplayWallet on the wallet that isn't on screen when Combined
+    # Balance is on: only its balance is needed, so LNBitsWallet and
+    # OnchainWallet leave out the payments, the receive code and the payment
+    # websocket. NWCWallet has nothing to leave out: NostrManager asks for
+    # the balance and the payments together.
+    balance_only = False
+
     def __init__(self):
         self.last_known_balance = None
         self.payment_list = UniqueSortedList()
