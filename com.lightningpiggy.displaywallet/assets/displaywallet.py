@@ -3745,11 +3745,11 @@ class DisplayWallet(Activity):
         intent = Intent(activity_class=MainSettingsActivity)
         intent.putExtra("prefs", self.prefs)
         # "Wallet" always points at the *active* slot (so editing this row
-        # changes the wallet the user is looking at). The bottom row is
-        # contextual: if no slot-2 wallet exists, show "Add wallet"
-        # (opens slot 2 in WalletSettingsActivity); once slot 2 is
-        # configured, show "Switch to <other-type>" which flips the
-        # active slot on tap and drops back to the main display.
+        # changes the wallet the user is looking at). One row is
+        # contextual: if no slot-2 wallet exists, show "Add wallet" at the
+        # bottom (opens slot 2 in WalletSettingsActivity); once slot 2 is
+        # configured, show "Switch to <other-type>" above Screen Lock, which
+        # flips the active slot on tap and drops back to the main display.
         active_slot, _ = self._active_slot_and_suffix()
         active_slot_int = int(active_slot)
         other_slot = 2 if active_slot_int == 1 else 1
@@ -3813,7 +3813,7 @@ class DisplayWallet(Activity):
             # Second wallet exists — offer a one-tap switch. Use the
             # friendly display name (e.g. "Lightning" for nwc/lnbits)
             # rather than the raw stored value.
-            settings_rows.append({
+            settings_rows.insert(-1, {
                 "title": "Switch to " + _friendly_wallet_type(other_wallet_type),
                 "key": "__switch_active_wallet",
                 "activity_class": True,  # routed inline by MainSettingsActivity

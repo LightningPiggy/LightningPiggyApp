@@ -290,6 +290,20 @@ class TestMainSettingsRows(unittest.TestCase):
         self.assertEqual(self.prefs.get_string("combined_balance"), "off")
         self.assertEqual(self._row("Combined Balance"), COMBINED_OFF)
 
+    def _titles(self):
+        return [s["title"] for s in self.main.settings]
+
+    def test_order_with_two_wallets(self):
+        self._put_wallets()
+        self._open_settings()
+        self.assertEqual(self._titles(), [
+            "Wallet", "Customise", "Combined Balance", "Switch to Lightning", "Screen Lock"])
+
+    def test_order_with_one_wallet(self):
+        self._open_settings()
+        self.assertEqual(self._titles(), [
+            "Wallet", "Customise", "Screen Lock", "Add an on-chain wallet"])
+
     def test_combined_balance_row_needs_two_wallets(self):
         editor = self.prefs.edit()
         editor.put_string("wallet_type", "nwc")
