@@ -178,9 +178,52 @@ class TestHeadZoom(unittest.TestCase):
 
     def test_does_not_start_without_enough_memory(self):
         import gc
+        gc.collect()
         self.zoom.SPARE_BYTES = gc.mem_free() + 1
         self.assertFalse(self.zoom.start())
         self.assertFalse(self.zoom.is_running)
+        self.assertEqual(lv.layer_top().get_child_count(), self.before)
+
+    def test_does_not_start_when_free_memory_is_in_small_pieces(self):
+        # Every piece is too small for the unpacked picture, but the total is
+        # plenty.
+        import gc
+        picture = ZOOM["size"][0] * ZOOM["size"][1] * 4
+        chunk = 300 * 1024
+        self.assertTrue(chunk < picture)
+
+        def fill(size):
+            taken = []
+            try:
+                while True:
+                    taken.append(bytearray(size))
+            except MemoryError:
+                return taken
+
+        gc.collect()
+        pieces = fill(chunk)
+        for i in range(0, len(pieces), 2):
+            pieces[i] = None
+        gc.collect()
+        # Two free pieces next to each other could still hold the picture.
+        pieces += fill(picture)
+        gc.collect()
+        self.assertTrue(gc.mem_free() > self.zoom.memory_needed() + self.zoom.SPARE_BYTES)
+        try:
+            started = self.zoom.start()
+        finally:
+            pieces = None
+            gc.collect()
+        self.assertFalse(started)
+        self.assertFalse(self.zoom.is_running)
+        self.assertEqual(lv.layer_top().get_child_count(), self.before)
+        self.assertTrue(self.zoom.start())
+
+    def test_does_not_start_when_the_picture_cannot_be_unpacked(self):
+        self.zoom.image_src = "M:no_such_picture.png"
+        self.assertFalse(self.zoom.start())
+        self.assertFalse(self.zoom.is_running)
+        self.assertIsNone(self.zoom._closeup_buf)
         self.assertEqual(lv.layer_top().get_child_count(), self.before)
 
     def test_one_slow_frame_keeps_smoothing(self):
