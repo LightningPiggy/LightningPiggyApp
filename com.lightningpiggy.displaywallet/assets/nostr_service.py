@@ -1643,7 +1643,12 @@ class NostrManager:
             if result:
                 self._last_nwc_error = None
                 if result.get("balance") is not None:
-                    new_balance = round(int(result["balance"]) / 1000)
+                    # In integers: on the ESP32, a decimal number has too few
+                    # digits for a large balance in millisats. Halves go to
+                    # the even sat, like round() does.
+                    new_balance, rest = divmod(int(result["balance"]), 1000)
+                    if rest > 500 or (rest == 500 and new_balance & 1):
+                        new_balance += 1
                     logger.info("NostrManager: NWC balance: %s", new_balance)
                     if self._polls_since_last_event > 0:
                         if __debug__:

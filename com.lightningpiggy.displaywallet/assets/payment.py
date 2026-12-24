@@ -26,6 +26,31 @@ def _format_sats(amount):
     return str(int(amount))
 
 
+# The two helpers below calculate in integers only. On the ESP32, decimal
+# numbers have about 7 digits: too few for a large balance in BTC, or for one
+# counted in millisats.
+
+def msat_to_sats(msat):
+    """Round millisats to whole sats, with halves going to the even sat like
+    round() does."""
+    sats, rest = divmod(int(msat), 1000)
+    if rest > 500 or (rest == 500 and sats & 1):
+        sats += 1
+    return sats
+
+
+def format_sats_as(sats, decimals):
+    """Render satoshis in a unit of 10**decimals sats (2: bits, 5: milli-BTC,
+    8: BTC), in the user's number format and without trailing zeros."""
+    sats = int(round(sats))
+    whole, rest = divmod(abs(sats), 10 ** decimals)
+    text = ("-" if sats < 0 else "") + NumberFormat.format_number(whole)
+    if rest:
+        digits = "0" * (decimals - len(str(rest))) + str(rest)
+        text += NumberFormat.get_separators()[0] + digits.rstrip("0")
+    return text
+
+
 class Payment:
     use_symbol = False  # When True, use ₿ prefix instead of "sats" suffix
 
