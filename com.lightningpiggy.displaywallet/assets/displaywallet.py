@@ -104,8 +104,8 @@ def _hero_density_factor(width, height):
 
 def _hero_size_factor(width, height):
     """Scale of the hero over its 80x100 base: 1.0, 1.5, or 2.0 on
-    xhdpi-class screens. Only the hero uses the 2.0 step; fonts keep the
-    two steps of _hero_density_factor."""
+    xhdpi-class screens. Only the hero and the balance use the 2.0 step;
+    other fonts keep the two steps of _hero_density_factor."""
     if min(width, height) >= _XHDPI_MIN_DIMENSION:
         return 2.0
     return _hero_density_factor(width, height)
@@ -139,6 +139,63 @@ def _density_font(base):
     """lv.font_montserrat_<n> for `base`, stepped up on hdpi screens."""
     size = _density_font_size(base, _screen_density_factor())
     return getattr(lv, "font_montserrat_%d" % size)
+
+
+# --- Big balance on xhdpi screens --------------------------------------------
+# The built-in fonts stop at 28 px, which is also the largest size of the
+# transactions list. On xhdpi-class screens the balance number is drawn from
+# a small font file instead (digits, separators and the bitcoin symbol only),
+# so it stands out from the list at every list size. Pairs of (number, unit)
+# sizes to try, largest first: the first one that ends left of the
+# wallet-type icon is used.
+_BIG_BALANCE_FONT_FILE = "res/fonts/montserrat-digits.ttf"
+_BIG_BALANCE_SIZES = ((48, 28), (40, 24), (34, 20))
+_BIG_BALANCE_Y = 4  # keeps the bitcoin symbol off the top edge
+_BIG_BALANCE_UNDERLINE_Y = 58
+_BIG_BALANCE_GAP = 4  # px kept clear between the unit and the wallet-type icon
+
+
+def _load_big_balance_fonts(app_path):
+    """[(number font, unit font), ...] for _BIG_BALANCE_SIZES, or an empty
+    list on smaller screens and when the font file can't be loaded: the
+    balance then uses the built-in fonts."""
+    if _hero_size_factor(DisplayMetrics.width(), DisplayMetrics.height()) < 2.0:
+        return []
+    try:
+        fonts = []
+        for number_size, unit_size in _BIG_BALANCE_SIZES:
+            font = FontManager.getFont(size=number_size, ttf=app_path + _BIG_BALANCE_FONT_FILE)
+            # Letters and icons (the refresh symbol) come from the firmware.
+            font.fallback = lv.font_montserrat_28
+            fonts.append((font, getattr(lv, "font_montserrat_%d" % unit_size)))
+        return fonts
+    except Exception as e:
+        print("displaywallet: no big balance font: {}".format(e))
+        return []
+
+
+def _first_fit(widths, limit):
+    """Index of the first of `widths` that is at most `limit`, else the last."""
+    for i, width in enumerate(widths):
+        if width <= limit:
+            return i
+    return len(widths) - 1
+
+
+# --- Transactions list text size ---------------------------------------------
+# Tapping the list steps through these sizes; the choice is saved.
+_PAYMENTS_FONT_SIZES = (10, 16, 24, 28)
+_PAYMENTS_FONT_DEFAULT = 1  # index of 16 px
+_PAYMENTS_FONT_PREF = "payments_font_size"
+
+
+def _payments_font_index(prefs):
+    """Index of the saved text size, or of the default when none is saved or
+    the saved one isn't offered any more."""
+    try:
+        return _PAYMENTS_FONT_SIZES.index(int(prefs.get_string(_PAYMENTS_FONT_PREF, "")))
+    except (ValueError, TypeError):
+        return _PAYMENTS_FONT_DEFAULT
 
 
 # --- Hero name fit -----------------------------------------------------------
@@ -1688,13 +1745,9 @@ class DisplayWallet(Activity):
     # and don't include the ₿ glyph U+20BF, so a transaction line like
     # "₿1,234: comment" rendered as "1,234: comment" with a missing
     # glyph or substituted box). Cycle now: 10 → 16 → 24 → 28.
-    payments_label_current_font = 1
-    payments_label_fonts = [
-        FontManager.getFont(size=10, emoji=True),
-        FontManager.getFont(size=16, emoji=True),
-        FontManager.getFont(size=24, emoji=True),
-        FontManager.getFont(size=28, emoji=True),
-    ]
+    payments_label_current_font = _PAYMENTS_FONT_DEFAULT
+    payments_label_fonts = [FontManager.getFont(size=size, emoji=True) for size in _PAYMENTS_FONT_SIZES]
+    _big_balance_fonts = []  # filled in onCreate on xhdpi screens
 
     # screens:
     main_screen = None
@@ -1803,7 +1856,8 @@ class DisplayWallet(Activity):
         self.main_screen.set_style_pad_all(0, lv.PART.MAIN)
         # This line needs to be drawn first, otherwise it's over the balance label and steals all the clicks!
         balance_line = lv.line(self.main_screen)
-        _uy = _balance_underline_y(_screen_density_factor())
+        self._big_balance_fonts = _load_big_balance_fonts(self.ICON_PATH)
+        _uy = self._balance_line_y()
         balance_line.set_points([{'x':2,'y':_uy},{'x':DisplayMetrics.pct_of_width(100-self.receive_qr_pct_of_display*1.2),'y':_uy}],2)
         # Balance is split into two labels: a big number (this label) and a
         # smaller unit suffix ("sats" / "bits" / "micro-BTC" / etc.) just
@@ -1953,7 +2007,7 @@ class DisplayWallet(Activity):
         # the QR; without that nudge the indicator would visually crowd
         # the right edge of long transaction lines.
         payments_container_width = DisplayMetrics.pct_of_width(100-self.receive_qr_pct_of_display*1.1)
-        payments_container_height = DisplayMetrics.height() - 50
+        payments_container_height = DisplayMetrics.height() - 50 - (_uy - _balance_underline_y(_screen_density_factor()))
         self.payments_container = lv.obj(self.main_screen)
         self.payments_container.align_to(balance_line, lv.ALIGN.OUT_BOTTOM_LEFT, 2, 10)
         self.payments_container.set_size(payments_container_width, payments_container_height)
@@ -1986,6 +2040,7 @@ class DisplayWallet(Activity):
         # Label width follows its container (the 1.1× narrowing now
         # lives on the container; the label fills it).
         self.payments_label.set_width(lv.pct(100))
+        self.payments_label_current_font = _payments_font_index(self.prefs)
         self.update_payments_label_font()
         # Force word-wrap as a belt-and-braces against any line that does
         # exceed the label width (long zap comments, long Bitcoin tx labels
@@ -2723,7 +2778,7 @@ class DisplayWallet(Activity):
         try:
             line_end_x = DisplayMetrics.pct_of_width(
                 100 - self.receive_qr_pct_of_display * 1.2)
-            line_y = _balance_underline_y(_screen_density_factor())
+            line_y = self._balance_line_y()
             dot_half = 4
             # Nudge 6px up from the line centre so the dot sits cleanly in
             # the gap above the line, not overlapping the stroke.
@@ -3538,6 +3593,33 @@ class DisplayWallet(Activity):
             return
         self.payments_label_current_font = (self.payments_label_current_font + 1) % len(self.payments_label_fonts)
         self.update_payments_label_font()
+        editor = self.prefs.edit()
+        editor.put_string(_PAYMENTS_FONT_PREF, str(_PAYMENTS_FONT_SIZES[self.payments_label_current_font]))
+        editor.commit()
+
+    def _balance_line_y(self):
+        """y of the line under the balance."""
+        if self._big_balance_fonts:
+            return _BIG_BALANCE_UNDERLINE_Y
+        return _balance_underline_y(_screen_density_factor())
+
+    def _size_big_balance(self, number_text, unit_text):
+        """Give the balance the largest fonts that keep it left of the
+        wallet-type icon, all on the same baseline. Returns how far the unit
+        label moves down from the number's bottom edge to share it too."""
+        self.main_screen.update_layout()
+        icon_x = min(self.lightning_bolt.get_x(), self.chain_link.get_x())
+        limit = icon_x - _BIG_BALANCE_GAP - 2  # the number starts at x=2
+        # Each label is 2 px wider than its text and the two overlap by 2 px.
+        widths = [_text_size(number_text, number)[0] + _text_size(unit_text, unit)[0] + 2
+                  for number, unit in self._big_balance_fonts]
+        number_font, unit_font = self._big_balance_fonts[_first_fit(widths, limit)]
+        top_font = self._big_balance_fonts[0][0]
+        y = _BIG_BALANCE_Y + (top_font.line_height - top_font.base_line) - (number_font.line_height - number_font.base_line)
+        self.balance_label.set_style_text_font(number_font, lv.PART.MAIN)
+        self.balance_unit_label.set_style_text_font(unit_font, lv.PART.MAIN)
+        self.balance_label.align(lv.ALIGN.TOP_LEFT, 2, y)
+        return unit_font.base_line - number_font.base_line
 
     def display_balance(self, balance):
          """Show `balance`, the active wallet's own balance. With Combined
@@ -3590,12 +3672,13 @@ class DisplayWallet(Activity):
              # Not the whole sum yet: say so, instead of passing off one
              # wallet's balance as the combined one.
              unit_text += " + " + lv.SYMBOL.REFRESH
+         unit_dy = self._size_big_balance(number_text, unit_text) if self._big_balance_fonts else 0
          self.balance_label.set_text(number_text)
          self.balance_unit_label.set_text(unit_text)
          # Re-align the unit label every time we update because the number
          # label's content-fitted width changes with each new value \u2014 the
          # unit needs to follow.
-         self.balance_unit_label.align_to(self.balance_label, lv.ALIGN.OUT_RIGHT_BOTTOM, -2, 0)
+         self.balance_unit_label.align_to(self.balance_label, lv.ALIGN.OUT_RIGHT_BOTTOM, -2, unit_dy)
 
     def balance_updated_cb(self, sats_added=0):
         print(f"balance_updated_cb(sats_added={sats_added})")

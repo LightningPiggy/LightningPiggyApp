@@ -127,6 +127,7 @@ class _Prefs:
 
 class _Display:
     """The parts of DisplayWallet that display_balance uses."""
+    _big_balance_fonts = []
     _other_wallet_key = None
 
     def __init__(self, denom):
