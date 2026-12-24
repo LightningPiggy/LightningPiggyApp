@@ -425,7 +425,12 @@ class OnchainWallet(Wallet):
         # ~5 KB per tx in txslight that's ~500 KB of JSON, still inside
         # the heap with margin.
         page_size = max(1, min(int(self.PAYMENTS_TO_SHOW or 21), 100))
-        if self.mode == "xpub":
+        if self.balance_only:
+            # Only the totals: about 250 bytes, without the transactions and
+            # the derived addresses.
+            url = "{}/api/v2/{}/{}?details=basic".format(
+                self.blockbook_url, self.mode, self.xpub or self.address)
+        elif self.mode == "xpub":
             url = "{}/api/v2/xpub/{}?details=txslight&tokens=derived&pageSize={}".format(
                 self.blockbook_url, self.xpub, page_size)
         else:
@@ -478,6 +483,10 @@ class OnchainWallet(Wallet):
         balance = (_try_int(response.get("balance", "0"))
                    + _try_int(response.get("unconfirmedBalance", "0")))
         self.handle_new_balance(balance, fetchPaymentsIfChanged=False)
+        if self.balance_only:
+            self._any_unconfirmed = (response.get("unconfirmedTxs") or 0) > 0
+            self.notify_poll_success()
+            return
 
         # Payments
         payments, any_unconfirmed = self._parse_transactions(response.get("transactions"))
@@ -534,7 +543,7 @@ class OnchainWallet(Wallet):
     async def async_wallet_manager_task(self):
         while self.keep_running:
             try:
-                await self.fetch_balance_and_payments()
+                await self._limited(self.fetch_balance_and_payments())
             except Exception as e:
                 print("WARNING: OnchainWallet got exception: {}".format(e))
                 import sys

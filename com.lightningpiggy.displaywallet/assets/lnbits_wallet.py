@@ -103,13 +103,13 @@ class LNBitsWallet(Wallet):
         websocket_running = False
         while self.keep_running:
             try:
-                new_balance = await self.fetch_balance()
+                new_balance = await self._limited(self.fetch_balance())
             except Exception as e:
                 print(f"WARNING: wallet_manager_thread got exception: {e}")
                 import sys
                 sys.print_exception(e)
                 self.handle_error(e)
-            if not self.static_receive_code:
+            if not self.static_receive_code and not self.balance_only:
                 # Guard this fetch the same way as fetch_balance above.
                 # fetch_static_receive_code raises RuntimeError on any network
                 # error (5xx, timeout, DNS glitch) — without this try/except a
@@ -120,7 +120,7 @@ class LNBitsWallet(Wallet):
                 # surfaced via handle_error like the balance path; the loop
                 # then continues to the sleep tick and tries again next cycle.
                 try:
-                    static_receive_code = await self.fetch_static_receive_code()
+                    static_receive_code = await self._limited(self.fetch_static_receive_code())
                     if static_receive_code:
                         self.handle_new_static_receive_code(static_receive_code)
                 except Exception as e:
@@ -128,7 +128,7 @@ class LNBitsWallet(Wallet):
                     import sys
                     sys.print_exception(e)
                     self.handle_error(e)
-            if not websocket_running and self.keep_running: # after the other things, listen for incoming payments
+            if not websocket_running and self.keep_running and not self.balance_only: # after the other things, listen for incoming payments
                 websocket_running = True
                 print("Opening websocket for payment notifications...")
                 wsurl = self.lnbits_url + "/api/v1/ws/" + self.lnbits_readkey
@@ -178,7 +178,7 @@ class LNBitsWallet(Wallet):
             if balance_msat is not None:
                 print(f"balance_msat: {balance_msat}")
                 new_balance = round(balance_msat / 1000)
-                self.handle_new_balance(new_balance)
+                self.handle_new_balance(new_balance, fetchPaymentsIfChanged=not self.balance_only)
                 # Signal "we polled successfully" regardless of whether the
                 # balance actually changed. Without this the stale-data
                 # indicator would never reset on a healthy-but-quiet wallet

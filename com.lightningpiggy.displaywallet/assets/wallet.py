@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 from mpos import TaskManager
@@ -90,6 +91,19 @@ class Wallet:
     # unchanged. Handled inside the wallet's own poll, so no fetch runs
     # alongside it.
     payments_refetch_wanted = False
+
+    # Set by DisplayWallet on the wallet that isn't on screen when Combined
+    # Balance is on: only its balance is needed, so LNBitsWallet and
+    # OnchainWallet leave out the payments, the receive code and the payment
+    # websocket. NWCWallet has nothing to leave out: NostrManager asks for
+    # the balance and the payments together.
+    balance_only = False
+
+    # The longest one poll may take. DownloadManager limits connecting and
+    # reading to 10 seconds each, but not the TLS handshake: with a server
+    # that goes quiet there, the poll would never end, and no other would
+    # follow it.
+    FETCH_TIMEOUT_SECONDS = 120
 
     def __init__(self):
         self.last_known_balance = None
@@ -197,6 +211,13 @@ class Wallet:
                 self.static_receive_code_updated_cb()
         else:
             print(f"self.static_receive_code {self.static_receive_code } == new_static_receive_code {new_static_receive_code}")
+
+    async def _limited(self, fetch):
+        """Await `fetch`, and give up on it after FETCH_TIMEOUT_SECONDS."""
+        try:
+            return await asyncio.wait_for(fetch, self.FETCH_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            raise RuntimeError("No answer within {} seconds".format(self.FETCH_TIMEOUT_SECONDS))
 
     def handle_error(self, e):
         if self.error_cb:

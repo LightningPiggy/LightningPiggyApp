@@ -39,6 +39,9 @@ PREFS_NAME = "com.lightningpiggy.displaywallet.test_settings_rows"
 LOCK_ON = "On - tapping disabled"
 LOCK_OFF = "Off - tapping changes display"
 
+COMBINED_ON = "On - Lightning + On-chain in both wallets"
+COMBINED_OFF = "Off - each wallet shows its own balance"
+
 
 def _render():
     # A screen slides in or out over 500 ms; each render iteration advances
@@ -273,6 +276,43 @@ class TestMainSettingsRows(unittest.TestCase):
         editor.put_string("onchain_xpub_2", "bc1qtest")
         editor.put_string("active_wallet_slot", "2")
         editor.commit()
+
+    def test_combined_balance_row(self):
+        self._put_wallets()
+        self._open_settings()
+        self.assertEqual(self._row("Combined Balance"), COMBINED_OFF)
+        self.main.startSettingActivity(self._setting("combined_balance"))
+        self.assertEqual(self.prefs.get_string("combined_balance"), "on")
+        self.assertEqual(self._row("Combined Balance"), COMBINED_ON)
+        self._visit_customise()
+        self.assertEqual(self._row("Combined Balance"), COMBINED_ON)
+        self.main.startSettingActivity(self._setting("combined_balance"))
+        self.assertEqual(self.prefs.get_string("combined_balance"), "off")
+        self.assertEqual(self._row("Combined Balance"), COMBINED_OFF)
+
+    def _titles(self):
+        return [s["title"] for s in self.main.settings]
+
+    def test_order_with_two_wallets(self):
+        self._put_wallets()
+        self._open_settings()
+        self.assertEqual(self._titles(), [
+            "Wallet", "Customise", "Combined Balance", "Switch to Lightning", "Screen Lock"])
+
+    def test_order_with_one_wallet(self):
+        self._open_settings()
+        self.assertEqual(self._titles(), [
+            "Wallet", "Customise", "Screen Lock", "Add an on-chain wallet"])
+
+    def test_combined_balance_row_needs_two_wallets(self):
+        editor = self.prefs.edit()
+        editor.put_string("wallet_type", "nwc")
+        editor.put_string("nwc_url", "nostr+walletconnect://test")
+        # Seeded when the on-chain wallet's screen is opened, without an xpub.
+        editor.put_string("wallet_type_2", "onchain")
+        editor.commit()
+        self._open_settings()
+        self.assertFalse("combined_balance" in [s.get("key") for s in self.main.settings])
 
     def test_screen_lock_row_shows_the_saved_value(self):
         editor = self.prefs.edit()
