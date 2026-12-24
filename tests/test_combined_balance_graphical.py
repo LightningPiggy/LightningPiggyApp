@@ -622,6 +622,51 @@ class TestBalanceOnlyRequests(unittest.TestCase):
         self.assertEqual(sockets, [])
         self.assertEqual(_Tasks.created, 0)
 
+    def _poll_twice(self, wallet, module):
+        """Run the wallet's poll loop: the first request is never answered,
+        the second one is. Returns the errors it reported."""
+        errors = []
+        case = self
+
+        class _Downloads:
+            @staticmethod
+            async def download_url(url, **kwargs):
+                case.urls.append(url)
+                if len(case.urls) == 1:
+                    await asyncio.sleep(60)
+                return json.dumps(case.reply).encode()
+
+        class _Tasks:
+            create_task = staticmethod(lambda coro: coro.close())
+
+            @staticmethod
+            async def sleep(seconds):
+                if len(case.urls) > 1:
+                    wallet.keep_running = False
+
+        wallet.FETCH_TIMEOUT_SECONDS = 0.05
+        wallet.error_cb = lambda e: errors.append(str(e))
+        original = module.TaskManager
+        module.DownloadManager = _Downloads
+        module.TaskManager = _Tasks
+        try:
+            asyncio.run(asyncio.wait_for(wallet.async_wallet_manager_task(), 5))
+        finally:
+            module.TaskManager = original
+        return errors
+
+    def test_onchain_polls_again_after_a_request_without_an_answer(self):
+        self.reply = {"balance": "500", "unconfirmedTxs": 0}
+        wallet = self._prepare(onchain_wallet.OnchainWallet("zpubtest", "https://blockbook"))
+        self.assertEqual(self._poll_twice(wallet, onchain_wallet), ["No answer within 0.05 seconds"])
+        self.assertEqual(self.balances, [500])
+
+    def test_lnbits_polls_again_after_a_request_without_an_answer(self):
+        self.reply = {"balance": 1234000}
+        wallet = self._prepare(lnbits_wallet.LNBitsWallet("https://lnbits", "key"))
+        self.assertEqual(self._poll_twice(wallet, lnbits_wallet), ["No answer within 0.05 seconds"])
+        self.assertEqual(self.balances, [1234])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -543,7 +543,7 @@ class OnchainWallet(Wallet):
     async def async_wallet_manager_task(self):
         while self.keep_running:
             try:
-                await self.fetch_balance_and_payments()
+                await self._limited(self.fetch_balance_and_payments())
             except Exception as e:
                 print("WARNING: OnchainWallet got exception: {}".format(e))
                 import sys

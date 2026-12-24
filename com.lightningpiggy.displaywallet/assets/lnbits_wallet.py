@@ -103,7 +103,7 @@ class LNBitsWallet(Wallet):
         websocket_running = False
         while self.keep_running:
             try:
-                new_balance = await self.fetch_balance()
+                new_balance = await self._limited(self.fetch_balance())
             except Exception as e:
                 print(f"WARNING: wallet_manager_thread got exception: {e}")
                 import sys
@@ -120,7 +120,7 @@ class LNBitsWallet(Wallet):
                 # surfaced via handle_error like the balance path; the loop
                 # then continues to the sleep tick and tries again next cycle.
                 try:
-                    static_receive_code = await self.fetch_static_receive_code()
+                    static_receive_code = await self._limited(self.fetch_static_receive_code())
                     if static_receive_code:
                         self.handle_new_static_receive_code(static_receive_code)
                 except Exception as e:
