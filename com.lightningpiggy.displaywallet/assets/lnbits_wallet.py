@@ -102,6 +102,7 @@ class LNBitsWallet(Wallet):
     async def async_wallet_manager_task(self):
         websocket_running = False
         while self.keep_running:
+            self.refresh_requested = False
             try:
                 new_balance = await self._limited(self.fetch_balance())
             except Exception as e:
@@ -145,7 +146,7 @@ class LNBitsWallet(Wallet):
             print("Sleeping a while before re-fetching balance...")
             for _ in range(self.PERIODIC_FETCH_BALANCE_SECONDS*10):
                 await TaskManager.sleep(0.1)
-                if not self.keep_running:
+                if self.refresh_requested or not self.keep_running:
                     break
         # Websocket is closed by stop() via _close_ws(), scheduled the
         # moment stop() was called. No redundant close here.

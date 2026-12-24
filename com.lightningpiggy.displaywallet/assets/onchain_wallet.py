@@ -542,6 +542,7 @@ class OnchainWallet(Wallet):
 
     async def async_wallet_manager_task(self):
         while self.keep_running:
+            self.refresh_requested = False
             try:
                 await self._limited(self.fetch_balance_and_payments())
             except Exception as e:
@@ -556,6 +557,6 @@ class OnchainWallet(Wallet):
             print("Sleeping {}s before next on-chain fetch...".format(interval))
             for _ in range(interval * 10):
                 await TaskManager.sleep(0.1)
-                if not self.keep_running:
+                if self.refresh_requested or not self.keep_running:
                     break
         print("OnchainWallet main() stopping...")

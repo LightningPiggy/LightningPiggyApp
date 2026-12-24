@@ -88,6 +88,38 @@ class TestBackgroundPayments(unittest.TestCase):
             self.assertIsNone(alerts.take(slot, ids))
             self.assertFalse(w.is_running())
 
+    def test_update_revokes_old_session_and_stale_callbacks(self):
+        import sys
+        alerts.leave(self.wallet, "oink", self.oink)
+        received = self.wallet.balance_updated_cb
+        old_module = sys.modules.pop("piggy_notifications")
+        try:
+            import piggy_notifications as replacement
+            replacement.stop()
+            self.assertFalse(self.wallet.is_running())
+            received(21)
+            self.assertEqual(self.sounds, 0)
+            self.assertEqual(len(self.drawer.items), 0)
+        finally:
+            sys.modules["piggy_notifications"] = old_module
+
+    def test_uninstall_revokes_even_without_relaunch(self):
+        import sys
+        alerts.leave(self.wallet, "oink", self.oink)
+        old_module = sys.modules.pop("piggy_notifications")
+        try:
+            self.wallet.balance_updated_cb(21)
+            self.assertFalse(self.wallet.is_running())
+            self.assertEqual(self.sounds, 0)
+        finally:
+            sys.modules["piggy_notifications"] = old_module
+
+    def test_off_stops_monitor_immediately(self):
+        alerts.leave(self.wallet, "oink", self.oink)
+        alerts.change("off", None)
+        self.assertFalse(self.wallet.is_running())
+        self.assertIsNone(alerts.take(None, (None, None)))
+
     def test_sound_failure_does_not_drop_the_alert(self):
         def broken():
             raise OSError()
@@ -113,6 +145,15 @@ class TestBackgroundPayments(unittest.TestCase):
         original = mpos.AudioManager
         try:
             mpos.AudioManager = Audio()
+            mpos.AudioManager.get_active_player = lambda: True
+            displaywallet._background_oink()
+            self.assertEqual(calls, [])
+            mpos.AudioManager.get_active_player = lambda: None
+            Output.kind = "buzzer"
+            Output.buzzer_gain = 1
+            displaywallet._background_oink()
+            self.assertEqual(calls, [])
+            Output.kind = "i2s"
             displaywallet._background_oink()
         finally:
             mpos.AudioManager = original

@@ -6,6 +6,7 @@
 # to LNBitsWallet.
 
 import json
+import time
 
 from mpos.util import urldecode
 
@@ -68,6 +69,7 @@ class NWCWallet(Wallet):
     def __init__(self, nwc_url):
         super().__init__()
         self._recent_receipts = []
+        self._early_receipt = None
         self._payments_to_show_value = 21
         self.nwc_url = nwc_url
         if not nwc_url:
@@ -111,12 +113,38 @@ class NWCWallet(Wallet):
             import sys
             sys.print_exception(e)
 
+    def _request_balance(self):
+        try:
+            NostrManager.get_instance().nwc_fetch_balance()
+        except Exception as e:
+            # The periodic poll retries if the relay just disconnected.
+            print("NWC balance refresh unavailable:", type(e).__name__)
+
+    def request_refresh(self):
+        mgr = NostrManager.get_instance()
+        if not mgr.is_running():
+            mgr.start()
+        # The same URL wakes the relay retry without duplicating connections.
+        mgr.configure_nwc(self.nwc_url)
+        self._request_balance()
+        mgr.nwc_fetch_payments()
+
     def _mgr_error_cb(self, message):
         self.handle_error(message)
 
     def _mgr_balance_cb(self, new_balance):
         self._count_balance_reply()
-        self.handle_new_balance(new_balance)
+        # A reply already in flight can give us a pre-payment baseline.
+        # Only reconcile the very next reply and only for the exact sum
+        # we just announced. Still paint and cache the authoritative total.
+        announced = False
+        if self._early_receipt and self.last_known_balance is not None:
+            amount, at = self._early_receipt
+            self._early_receipt = None
+            announced = (new_balance is not None and
+                         new_balance - self.last_known_balance == amount and
+                         0 <= time.ticks_diff(time.ticks_ms(), at) < 10000)
+        self.handle_new_balance(new_balance, already_notified=announced)
         self.notify_poll_success()
 
     def _count_balance_reply(self):
@@ -170,13 +198,11 @@ class NWCWallet(Wallet):
         amount = msat_to_sats(notification["amount"])
         ntype = notification["type"]
         if ntype == "outgoing":
-            # Mirror the incoming branch with a negative amount so a send
-            # updates the balance + transactions list immediately instead
-            # of waiting up to NWC_POLL_SECONDS for the next poll. (The
-            # previous code negated `amount` and then did nothing with it.)
+            # The balance poll can arrive before this event. Subtracting
+            # again makes the next correction look like an incoming payment.
             amount = -amount
-            if self.last_known_balance is not None:
-                self.handle_new_balance(self.last_known_balance + amount, False)
+            self._early_receipt = None
+            self._request_balance()
             epoch_time = notification["created_at"]
             comment = self.getCommentFromTransaction(notification)
             payment_obj = Payment(epoch_time, amount, comment)
@@ -196,13 +222,12 @@ class NWCWallet(Wallet):
                 # Celebrate immediately, but leave the cached total alone
                 # until get_balance arrives (its initial delta will be 0).
                 if self.balance_updated_cb and amount > 0:
+                    previous = self._early_receipt[0] if self._early_receipt else 0
+                    self._early_receipt = (previous + amount, time.ticks_ms())
                     self.balance_updated_cb(amount)
-                try:
-                    NostrManager.get_instance().nwc_fetch_balance()
-                except Exception as e:
-                    # The normal poll will retry even if this relay just left.
-                    print("NWC balance refresh unavailable:", type(e).__name__)
+                self._request_balance()
             else:
+                self._early_receipt = None
                 self.handle_new_balance(self.last_known_balance + amount, False)
             epoch_time = notification["created_at"]
             comment = self.getCommentFromTransaction(notification)
@@ -215,6 +240,10 @@ class NWCWallet(Wallet):
         super().stop()
         mgr = NostrManager.get_instance()
         mgr.set_nwc_callbacks()
+        # The shared service can outlive an app update. Release its last
+        # reference to this wallet without clearing another app's handler.
+        if getattr(mgr, "_error_cb", None) == self._mgr_error_cb:
+            mgr.set_error_callback(None)
 
     async def fetch_balance(self):
         NostrManager.get_instance().nwc_fetch_balance()
