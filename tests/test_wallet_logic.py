@@ -34,6 +34,7 @@ for _m in ("nostr_service", "nwc_wallet", "wallet", "payment", "unique_sorted_li
 
 import wallet
 from wallet import Wallet, ensure_lightning_prefix
+import nwc_wallet
 from nwc_wallet import NWCWallet
 
 NWC_URL = (
@@ -202,6 +203,9 @@ class TestNWCNotifications(unittest.TestCase):
         self._orig_tm = wallet.TaskManager
         self.tm = _RecordingTaskManager()
         wallet.TaskManager = self.tm
+        self.refreshes = 0
+        self.original_manager = nwc_wallet.NostrManager
+        nwc_wallet.NostrManager = self
         self.w = NWCWallet(NWC_URL)
         self.w.slot_key = None  # keep wallet_cache writes out of unit tests
         self.deltas = []
@@ -213,7 +217,14 @@ class TestNWCNotifications(unittest.TestCase):
         self.w.static_receive_code_updated_cb = lambda: self.qr_pings.append(1)
         self.w.poll_success_cb = lambda: self.polls.append(1)
 
+    def get_instance(self):
+        return self
+
+    def nwc_fetch_balance(self):
+        self.refreshes += 1
+
     def tearDown(self):
+        nwc_wallet.NostrManager = self.original_manager
         wallet.TaskManager = self._orig_tm
 
     def test_incoming_with_no_prior_balance(self):
@@ -221,8 +232,9 @@ class TestNWCNotifications(unittest.TestCase):
             "type": "incoming", "amount": 21000,
             "created_at": 1767713767, "description": "Good",
         })
-        self.assertEqual(self.w.last_known_balance, 21)  # 21000 msat -> 21 sats
-        self.assertEqual(self.deltas, [0])  # first balance: delta 0
+        self.assertIsNone(self.w.last_known_balance)
+        self.assertEqual(self.deltas, [21])
+        self.assertEqual(self.refreshes, 1)
         self.assertEqual(len(self.w.payment_list), 1)
         payment = self.w.payment_list.get(0)
         self.assertEqual(payment.amount_sats, 21)
@@ -231,6 +243,20 @@ class TestNWCNotifications(unittest.TestCase):
         # incoming path must NOT schedule a payments refetch — the
         # notification itself carries the payment.
         self.assertEqual(self.tm.created, 0)
+
+    def test_live_payment_before_first_poll_and_replay(self):
+        payment = {"type": "incoming", "amount": 21000, "created_at": 123,
+                   "payment_hash": "a" * 64}
+        self.w._mgr_notification_cb(payment)
+        self.w._mgr_balance_cb(1021)
+        self.w._mgr_notification_cb(payment)
+        self.assertEqual(self.w.last_known_balance, 1021)
+        self.assertEqual(self.deltas, [21, 0])
+        self.assertEqual(self.refreshes, 1)
+        payment["payment_hash"] = "b" * 64
+        self.w._mgr_notification_cb(payment)
+        self.assertEqual(self.w.last_known_balance, 1042)
+        self.assertEqual(self.deltas, [21, 0, 21])
 
     def test_incoming_adds_to_known_balance(self):
         self.w.last_known_balance = 100
@@ -246,7 +272,7 @@ class TestNWCNotifications(unittest.TestCase):
             "type": "incoming", "amount": 1499,
             "created_at": 1767713767, "description": "",
         })
-        self.assertEqual(self.w.last_known_balance, 1)  # round(1.499)
+        self.assertEqual(self.deltas, [1])  # round(1.499)
 
     def test_outgoing_applies_immediately_as_negative(self):
         # Since the 0.5.1 outgoing fix, a send mirrors the incoming

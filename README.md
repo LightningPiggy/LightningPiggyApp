@@ -8,6 +8,20 @@ Blockbook) wallet types. See https://www.LightningPiggy.com.
 
 App package: `com.lightningpiggy.displaywallet/`.
 
+## Background payment alerts
+
+On MicroPythonOS builds with notifications, open **Settings → Customise → Background Payments**. Choose **Notify** for a drawer card or **Notify + 3 oinks** for the card and the pig sound. The OS may also play its own notification sound. **Off** is the default.
+
+Open the wallet online once after each restart and let it connect before leaving the app. The selected wallet keeps its connection while you use other apps. This uses some extra power and network traffic. The other wallet in a combined balance stops when you leave.
+
+Swipe down and tap **Payment received** to reopen Lightning Piggy. New alerts replace the previous card and keep the amount, address and memo private. Alerts depend on the connection and provider. A balance increase seen on the next poll can cover more than one payment.
+
+| Before | After |
+| --- | --- |
+| ![Empty notification drawer](docs/notifications/before.png) | ![Payment received in the notification drawer](docs/notifications/after.png) |
+
+These MicroPythonOS screenshots show a simulated payment while the wallet screen is closed.
+
 ## Docs
 
 - [docs/troubleshooting.md](docs/troubleshooting.md) — setup problems and fixes (e.g. the LNbits Pay Link "Invalid URL for LNURL encoding" error on Umbrel).

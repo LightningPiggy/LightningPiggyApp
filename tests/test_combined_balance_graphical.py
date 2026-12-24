@@ -393,6 +393,24 @@ class TestSwitching(_Case):
         self.assertEqual(d.shown(), _n(LIGHTNING + ONCHAIN) + " sats")
         self.assertEqual(LOG, [])
 
+    def test_reopening_uses_one_session_without_a_second_celebration(self):
+        alerts = displaywallet.piggy_notifications
+        try:
+            d = self._display(combined="off", background_payments="notify")
+            active = d.wallet
+            active.report(1000)
+            d._leave_wallet()
+            self.assertIsNone(d.wallet)
+            self.assertTrue(active.is_running())
+            active.last_known_balance = 1021
+            reopened = self._display(combined="off", background_payments="notify")
+            self.assertIs(reopened.wallet, active)
+            self.assertEqual(reopened.shown(), _n(1021) + " sats")
+            self.assertEqual(reopened.celebrations, 0)
+            self.assertEqual(LOG, [("start", "nwc", False)])
+        finally:
+            alerts.stop()
+
     def test_leaving_the_app_stops_both(self):
         for destination, stopped in ((None, True), (MainSettingsActivity, False)):
             d = self._display()

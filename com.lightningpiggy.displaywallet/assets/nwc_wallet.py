@@ -67,6 +67,7 @@ class NWCWallet(Wallet):
 
     def __init__(self, nwc_url):
         super().__init__()
+        self._recent_receipts = []
         self._payments_to_show_value = 21
         self.nwc_url = nwc_url
         if not nwc_url:
@@ -161,6 +162,8 @@ class NWCWallet(Wallet):
         self.notify_poll_success()
 
     def _mgr_notification_cb(self, notification):
+        if not self.keep_running:
+            return
         if "static_receive_code" in notification:
             self.handle_new_static_receive_code(notification["static_receive_code"])
             return
@@ -180,8 +183,27 @@ class NWCWallet(Wallet):
             self.handle_new_payment(payment_obj)
             self.notify_poll_success()
         elif ntype == "incoming":
-            new_balance = self.last_known_balance + amount if self.last_known_balance is not None else amount
-            self.handle_new_balance(new_balance, False)
+            # A relay may deliver the same payment again on reconnect.
+            payment_hash = notification.get("payment_hash")
+            if payment_hash:
+                if payment_hash in self._recent_receipts:
+                    return
+                self._recent_receipts.append(payment_hash)
+                if len(self._recent_receipts) > 32:
+                    self._recent_receipts.pop(0)
+            if self.last_known_balance is None:
+                # The amount of a live payment is not the wallet balance.
+                # Celebrate immediately, but leave the cached total alone
+                # until get_balance arrives (its initial delta will be 0).
+                if self.balance_updated_cb and amount > 0:
+                    self.balance_updated_cb(amount)
+                try:
+                    NostrManager.get_instance().nwc_fetch_balance()
+                except Exception as e:
+                    # The normal poll will retry even if this relay just left.
+                    print("NWC balance refresh unavailable:", type(e).__name__)
+            else:
+                self.handle_new_balance(self.last_known_balance + amount, False)
             epoch_time = notification["created_at"]
             comment = self.getCommentFromTransaction(notification)
             payment_obj = Payment(epoch_time, amount, comment)
