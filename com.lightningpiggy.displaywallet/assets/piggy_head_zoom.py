@@ -216,6 +216,15 @@ class HeadZoom:
                 pass  # deleted in the meantime
         self._hidden = []
 
+    def _check_room(self):
+        """Raise MemoryError unless there is room to unpack the picture: one
+        block for all of it, and two of half that size to work in. Plenty of
+        memory can be free in pieces that are all too small. LVGL then tries
+        to unpack the picture again for every part of every frame, which
+        takes seconds, shows nothing and keeps the sound waiting."""
+        size = self.picture_size[0] * self.picture_size[1] * 4 + 256
+        [bytearray(n) for n in (size, size // 2, size // 2)]
+
     def _make_closeup(self):
         """Draw the enlarged mouth into memory. This also unpacks the PNG,
         which LVGL then keeps. Returns False if that fails."""
@@ -225,6 +234,7 @@ class HeadZoom:
         ok = False
         try:
             buf = bytearray(w * h * 2)
+            self._check_room()
             box = lv.obj(lv.layer_top())
             box.add_flag(lv.obj.FLAG.HIDDEN)
             box.remove_style_all()
@@ -237,9 +247,14 @@ class HeadZoom:
             img.set_scale(256 * zoom)
             dsc = lv.image_dsc_t()
             if lv.snapshot_take_to_buf(box, lv.COLOR_FORMAT.RGB565, dsc, buf, len(buf)) == lv.RESULT.OK:
-                self._closeup_buf = buf
-                self._closeup_dsc = dsc
-                ok = True
+                # LVGL doesn't report a picture it couldn't unpack, it only
+                # leaves it out.
+                if any(buf):
+                    self._closeup_buf = buf
+                    self._closeup_dsc = dsc
+                    ok = True
+                else:
+                    print("head zoom: the picture couldn't be unpacked")
         except Exception as e:
             print(f"head zoom: no close-up: {e}")
         if box:
