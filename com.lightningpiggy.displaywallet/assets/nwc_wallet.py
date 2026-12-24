@@ -12,7 +12,7 @@ from mpos.util import urldecode
 from nostr_service import NostrManager
 
 from wallet import Wallet, ensure_lightning_prefix
-from payment import Payment
+from payment import Payment, msat_to_sats
 from unique_sorted_list import UniqueSortedList
 
 
@@ -146,7 +146,7 @@ class NWCWallet(Wallet):
         self._balance_replies_without_list = 0
         new_payment_list = UniqueSortedList()
         for transaction in transactions:
-            amount = round(transaction["amount"] / 1000)
+            amount = msat_to_sats(transaction["amount"])
             # NIP-47 list_transactions amounts are unsigned msats with a
             # separate "type" field; render outgoing payments as negative
             # so a send doesn't show up looking like a receive.
@@ -164,7 +164,7 @@ class NWCWallet(Wallet):
         if "static_receive_code" in notification:
             self.handle_new_static_receive_code(notification["static_receive_code"])
             return
-        amount = round(notification["amount"] / 1000)
+        amount = msat_to_sats(notification["amount"])
         ntype = notification["type"]
         if ntype == "outgoing":
             # Mirror the incoming branch with a negative amount so a send

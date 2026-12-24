@@ -7,7 +7,7 @@ from mpos import Activity, add_focus_border, AppearanceManager, Intent, Connecti
 from confetti import Confetti
 from piggy_head_zoom import HeadZoom
 from fullscreen_qr import FullscreenQR
-from payment import Payment
+from payment import Payment, format_sats_as
 import piggy_hero_camera
 import piggy_hero_import
 import wallet_cache
@@ -3570,20 +3570,16 @@ class DisplayWallet(Activity):
              number_text = NumberFormat.format_number(sats)
              unit_text = " sat" if sats == 1 else " sats"
          elif denom == "bits":
-             balance_bits = round(balance / 100, 2)
-             number_text = NumberFormat.format_number(balance_bits, 2)
-             unit_text = " bit" if balance_bits == 1 else " bits"
+             number_text = format_sats_as(balance, 2)
+             unit_text = " bit" if balance == 100 else " bits"
          elif denom == "ubtc":
-             balance_ubtc = round(balance / 100, 2)
-             number_text = NumberFormat.format_number(balance_ubtc, 2)
+             number_text = format_sats_as(balance, 2)
              unit_text = " micro-BTC"
          elif denom == "mbtc":
-             balance_mbtc = round(balance / 100000, 5)
-             number_text = NumberFormat.format_number(balance_mbtc, 5)
+             number_text = format_sats_as(balance, 5)
              unit_text = " milli-BTC"
          elif denom == "btc":
-             balance_btc = round(balance / 100000000, 8)
-             number_text = NumberFormat.format_number(balance_btc, 8)
+             number_text = format_sats_as(balance, 8)
              unit_text = " BTC"
          else:
              # Unknown denomination \u2014 defensive fallback that mirrors the

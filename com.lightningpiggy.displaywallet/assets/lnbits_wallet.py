@@ -5,7 +5,7 @@ from uaiowebsocket import WebSocketApp
 from mpos import TaskManager, DownloadManager
 
 from wallet import Wallet
-from payment import Payment
+from payment import Payment, msat_to_sats
 from unique_sorted_list import UniqueSortedList
 
 class LNBitsWallet(Wallet):
@@ -52,7 +52,7 @@ class LNBitsWallet(Wallet):
 
     def parseLNBitsPayment(self, transaction):
         amount = transaction["amount"]
-        amount = round(amount / 1000)
+        amount = msat_to_sats(amount)
         comment = transaction["memo"]
         epoch_time = transaction["time"]
         try:
@@ -177,7 +177,7 @@ class LNBitsWallet(Wallet):
                 raise RuntimeError(f"Could not parse balance: {e}")
             if balance_msat is not None:
                 print(f"balance_msat: {balance_msat}")
-                new_balance = round(balance_msat / 1000)
+                new_balance = msat_to_sats(balance_msat)
                 self.handle_new_balance(new_balance, fetchPaymentsIfChanged=not self.balance_only)
                 # Signal "we polled successfully" regardless of whether the
                 # balance actually changed. Without this the stale-data
