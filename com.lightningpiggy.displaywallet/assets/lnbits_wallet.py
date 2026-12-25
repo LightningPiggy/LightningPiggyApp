@@ -2,6 +2,7 @@ import json
 
 from uaiowebsocket import WebSocketApp
 
+from piggy_i18n import WalletError, message
 from mpos import TaskManager, DownloadManager
 
 from wallet import Wallet
@@ -163,18 +164,18 @@ class LNBitsWallet(Wallet):
             # Don't include the readkey in the error — error_cb renders this
             # string on the payments label, so a failed fetch would display
             # the API key on-device.
-            raise RuntimeError(f"fetch_balance: GET {walleturl} failed: {e}")
+            raise WalletError("fetch_balance: GET {} failed: {}", walleturl, e)
         if response_bytes and self.keep_running:
             response_text = response_bytes.decode('utf-8')
             print(f"Got response text: {response_text}")
             try:
                 balance_reply = json.loads(response_text)
             except Exception as e:
-                raise RuntimeError(f"Could not parse reponse '{response_text}' as JSON: {e}")
+                raise WalletError("Could not parse response '{}' as JSON: {}", response_text, e)
             try:
                 balance_msat = int(balance_reply.get("balance"))
             except Exception as e:
-                raise RuntimeError(f"Could not parse balance: {e}")
+                raise WalletError("Could not parse balance: {}", e)
             if balance_msat is not None:
                 print(f"balance_msat: {balance_msat}")
                 new_balance = msat_to_sats(balance_msat)
@@ -187,7 +188,7 @@ class LNBitsWallet(Wallet):
             else:
                 error = balance_reply.get("detail")
                 if error:
-                    raise RuntimeError(f"LNBits backend replied: {error}")
+                    raise WalletError("LNBits backend replied: {}", error)
 
     async def fetch_payments(self):
         paymentsurl = self.lnbits_url + "/api/v1/payments?limit=" + str(self.PAYMENTS_TO_SHOW)
@@ -199,17 +200,17 @@ class LNBitsWallet(Wallet):
             response_bytes = await DownloadManager.download_url(paymentsurl, headers=headers)
         except Exception as e:
             # See fetch_balance: scrub readkey from user-visible error.
-            raise RuntimeError(f"fetch_payments: GET {paymentsurl} failed: {e}")
+            raise WalletError("fetch_payments: GET {} failed: {}", paymentsurl, e)
         if response_bytes and self.keep_running:
             response_text = response_bytes.decode('utf-8')
             #print(f"Got response text: {response_text}")
             try:
                 payments_reply = json.loads(response_text)
             except Exception as e:
-                raise RuntimeError(f"Could not parse reponse '{response_text}' as JSON: {e}")
+                raise WalletError("Could not parse response '{}' as JSON: {}", response_text, e)
             print(f"Got payments: {payments_reply}")
             if len(payments_reply) == 0:
-                self.handle_new_payment(Payment(1751987292, 0, "Time to Start Stacking!"))
+                self.handle_new_payment(Payment(1751987292, 0, message("Time to Start Stacking!"), generated=True))
             else:
                 new_payment_list = UniqueSortedList()
                 for transaction in payments_reply:
@@ -228,18 +229,18 @@ class LNBitsWallet(Wallet):
             response_bytes = await DownloadManager.download_url(url, headers=headers)
         except Exception as e:
             # See fetch_balance: scrub readkey from user-visible error.
-            raise RuntimeError(f"fetch_static_receive_code: GET {url} failed: {e}")
+            raise WalletError("fetch_static_receive_code: GET {} failed: {}", url, e)
         if response_bytes and self.keep_running:
             response_text = response_bytes.decode('utf-8')
             print(f"Got response text: {response_text}")
             try:
                 reply_object = json.loads(response_text)
             except Exception as e:
-                raise RuntimeError(f"Could not parse reponse '{response_text}' as JSON: {e}")
+                raise WalletError("Could not parse response '{}' as JSON: {}", response_text, e)
             print(f"Got links: {reply_object}")
             for link in reply_object:
                 print(f"Got link: {link}")
                 return link.get("lnurl")
         else:
             print(f"Fetching static receive code got no response or not self.keep_running")
-            self.handle_error("No static receive code found on server")
+            self.handle_error(WalletError("No static receive code found on server"))

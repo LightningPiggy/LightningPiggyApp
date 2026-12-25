@@ -11,6 +11,7 @@
 # time writing to flash. Named with a piggy_ prefix because MicroPythonOS
 # apps share one module namespace.
 
+from piggy_i18n import message, tr
 import gc
 import json
 import os
@@ -57,19 +58,19 @@ BIN_HEADER_BYTES = 12
 ENOSPC = 28
 
 # What the user reads when a picture can't be used.
-MSG_NOT_AN_IMAGE = ("This file isn't a PNG or JPEG image. "
+MSG_NOT_AN_IMAGE = message("This file isn't a PNG or JPEG image. "
                     "Lightning Piggy can use .png and .jpg files.")
-MSG_UNREADABLE = ("This image couldn't be read. It may be damaged, or saved "
+MSG_UNREADABLE = message("This image couldn't be read. It may be damaged, or saved "
                   "in a way this device can't read. Try saving it again as a PNG.")
-MSG_PROGRESSIVE = ("This JPEG is saved as \"progressive\", which this device "
+MSG_PROGRESSIVE = message("This JPEG is saved as \"progressive\", which this device "
                    "can't read. Save it as a standard JPEG or as a PNG and try again.")
-MSG_TOO_BIG = ("This image is {} x {} pixels, too big for this device to read. "
+MSG_TOO_BIG = message("This image is {} x {} pixels, too big for this device to read. "
                "Make it smaller (400 x 500 pixels is plenty) and try again.")
-MSG_NO_MEMORY = ("There isn't enough free memory to read this {} x {} image "
+MSG_NO_MEMORY = message("There isn't enough free memory to read this {} x {} image "
                  "right now. Try a smaller one, or restart the device and try again.")
-MSG_NO_SPACE = "There isn't enough free storage on this device to save the image."
-MSG_SAVE_FAILED = "The image couldn't be saved ({})."
-MSG_PHOTO_UNUSABLE = "The photo couldn't be used. Try taking it again."
+MSG_NO_SPACE = message("There isn't enough free storage on this device to save the image.")
+MSG_SAVE_FAILED = message("The image couldn't be saved ({}).")
+MSG_PHOTO_UNUSABLE = message("The photo couldn't be used. Try taking it again.")
 
 
 class HeroImportError(Exception):
@@ -196,9 +197,9 @@ def check_limits(fmt, w, h, file_size, mem_free, raw_bpp=4):
         raise HeroImportError(MSG_UNREADABLE)
     bytes_per_pixel = 4 if fmt == "png" else 3
     if w * h * bytes_per_pixel > LVGL_IMAGE_CACHE_BYTES:
-        raise HeroImportError(MSG_TOO_BIG.format(w, h))
+        raise HeroImportError(tr(MSG_TOO_BIG).format(w, h))
     if decode_bytes(fmt, w, h, file_size, raw_bpp) + MEMORY_MARGIN_BYTES > mem_free:
-        raise HeroImportError(MSG_NO_MEMORY.format(w, h))
+        raise HeroImportError(tr(MSG_NO_MEMORY).format(w, h))
 
 
 def decode_blocks(fmt, w, h, file_size, raw_bpp=4):
@@ -284,7 +285,7 @@ def _save_error(e):
     littlefs, longer than the write."""
     if e.args and e.args[0] == ENOSPC:
         return HeroImportError(MSG_NO_SPACE)
-    return HeroImportError(MSG_SAVE_FAILED.format(e))
+    return HeroImportError(tr(MSG_SAVE_FAILED).format(e))
 
 
 def _file_size(path):
@@ -458,13 +459,13 @@ def import_image(src_path, slot_suffix, box_w, box_h):
     gc.collect()
     check_limits(fmt, w, h, file_size, gc.mem_free(), raw_bpp)
     if not heap_has_blocks(decode_blocks(fmt, w, h, file_size, raw_bpp)):
-        raise HeroImportError(MSG_NO_MEMORY.format(w, h))
+        raise HeroImportError(tr(MSG_NO_MEMORY).format(w, h))
 
     folder = IMPORT_DIR
     try:
         _ensure_dir(folder)
     except OSError as e:
-        raise HeroImportError(MSG_SAVE_FAILED.format(e))
+        raise HeroImportError(tr(MSG_SAVE_FAILED).format(e))
     _remove_leftover_copies(folder)
 
     # Decode a fresh copy: LVGL's decoders want a lower-case extension
@@ -524,7 +525,7 @@ def import_photo(frame, w, h, cf, rotation, slot_suffix, box_w, box_h):
     try:
         _ensure_dir(folder)
     except OSError as e:
-        raise HeroImportError(MSG_SAVE_FAILED.format(e))
+        raise HeroImportError(tr(MSG_SAVE_FAILED).format(e))
 
     import lvgl as lv
 

@@ -19,6 +19,8 @@ from nwc_wallet import NWCWallet
 from onchain_wallet import OnchainWallet
 from wallet import ensure_lightning_prefix
 import piggy_scan_checks
+import piggy_i18n
+from piggy_i18n import message, tr
 
 def _apply_screen_theme(screen):
     """Force an explicit screen bg that matches the app's main display colour —
@@ -138,7 +140,7 @@ def _screen_density_factor():
 def _density_font(base):
     """lv.font_montserrat_<n> for `base`, stepped up on hdpi screens."""
     size = _density_font_size(base, _screen_density_factor())
-    return getattr(lv, "font_montserrat_%d" % size)
+    return FontManager.getFont(size=size)
 
 
 # --- Big balance on xhdpi screens --------------------------------------------
@@ -166,7 +168,7 @@ def _load_big_balance_fonts(app_path):
         for number_size, unit_size in _BIG_BALANCE_SIZES:
             font = FontManager.getFont(size=number_size, ttf=app_path + _BIG_BALANCE_FONT_FILE)
             # Letters and icons (the refresh symbol) come from the firmware.
-            font.fallback = lv.font_montserrat_28
+            font.fallback = FontManager.getFont(size=28)
             fonts.append((font, getattr(lv, "font_montserrat_%d" % unit_size)))
         return fonts
     except Exception as e:
@@ -307,7 +309,7 @@ HERO_SECTIONS = [
         ("McPiggy Drive Through", "mcpiggy_drive_through"),
         ("Lightning Piggy Logo", "logo"),
     ]),
-    ("Family", [
+    (message("Family"), [
         ("Lightning Chicken", "chicken"),
         ("Lightning Dino", "dino"),
         ("Lightning Dog", "dog"),
@@ -318,7 +320,7 @@ HERO_SECTIONS = [
         ("Lightning Squirrel", "squirrel"),
     ]),
     # Partnership heroes: Kiki & Rufus by Ubel Owl Studios, and FF2K.
-    ("Friends", [
+    (message("Friends"), [
         ("Kiki", "kiki"),
         ("Rufus", "rufus"),
         ("Toby", "toby"),
@@ -327,7 +329,7 @@ HERO_SECTIONS = [
     ]),
     # Named as in the story, in the order they appear there:
     # https://lightningpiggy.com/about/origin-story/
-    ("Origin Story", [
+    (message("Origin Story"), [
         ("Hodlnaut", "hodlnaut"),
         ("Schifty", "schifty"),
         ("Craig", "craig"),
@@ -337,23 +339,23 @@ HERO_SECTIONS = [
         ("Torogoz", "torogoz"),
     ]),
 ]
-HERO_OPTIONS = [option for _, options in HERO_SECTIONS for option in options] + [("None", "none")]
+HERO_OPTIONS = [option for _, options in HERO_SECTIONS for option in options] + [(message("None"), "none")]
 
 # A picture of the user's own, picked from the SD card or the device's
 # storage (see piggy_hero_import). The per-slot `hero_custom` pref holds the
 # path of the imported copy; `hero_image` is CUSTOM_HERO_VALUE while it shows.
 CUSTOM_HERO_VALUE = "custom"
-CUSTOM_HERO_LABEL = "Your image"
+CUSTOM_HERO_LABEL = message("Your image")
 CUSTOM_HERO_KEY = "hero_custom"
 
 
 def _hero_label(value):
     """Picker label for a stored `hero_image` value (the value itself if unknown)."""
     if value == CUSTOM_HERO_VALUE:
-        return CUSTOM_HERO_LABEL
+        return tr(CUSTOM_HERO_LABEL)
     for label, option_value in HERO_OPTIONS:
         if option_value == value:
-            return label
+            return tr(label)
     return value
 
 
@@ -385,14 +387,14 @@ def _shown_hero(prefs, suffix):
     return hero
 
 
-CHOOSE_IMAGE_TEXT = "Choose image..."
-TAKE_PHOTO_TEXT = "Take a photo"
-LOADING_IMAGE_TEXT = "Loading image..."
-SAVING_PHOTO_TEXT = "Saving photo..."
+CHOOSE_IMAGE_TEXT = message("Choose image...")
+TAKE_PHOTO_TEXT = message("Take a photo")
+LOADING_IMAGE_TEXT = message("Loading image...")
+SAVING_PHOTO_TEXT = message("Saving photo...")
 # Screen loads slide for 500 ms; the import waits until this one is done.
 IMPORT_DELAY_MS = 700
-MSG_PICK_A_FILE = "Tap a PNG or JPEG file to select it, then tap Confirm."
-MSG_NO_FILE_PICKER = ("Choosing your own image needs a newer MicroPythonOS. "
+MSG_PICK_A_FILE = message("Tap a PNG or JPEG file to select it, then tap Confirm.")
+MSG_NO_FILE_PICKER = message("Choosing your own image needs a newer MicroPythonOS. "
                       "Update the firmware with the OSUpdate app.")
 
 
@@ -413,8 +415,8 @@ def _custom_hero_zoom(box_w, image_w):
 # pref `payment_animation`: "confetti" (default) or "none". Unknown values
 # keep today's behaviour (confetti) so a stale pref never silences it.
 PAYMENT_ANIMATION_OPTIONS = [
-    ("None", "none"),
-    ("Confetti", "confetti"),
+    (message("None"), "none"),
+    (message("Confetti"), "confetti"),
 ]
 
 
@@ -424,11 +426,11 @@ def _payment_animation_enabled(setting):
 
 PAYMENT_SOUND_OPTIONS = [
     ("Off", "off"),
-    ("Pig Oink", "oink"),
-    ("Pig Squeal", "squeal"),
-    ("Hungry Pig", "hungry"),
+    (message("Pig Oink"), "oink"),
+    (message("Pig Squeal"), "squeal"),
+    (message("Hungry Pig"), "hungry"),
     ("Biiiit... cooooin!", "bitcoin"),
-    ("Random", "random"),
+    (message("Random"), "random"),
 ]
 _PAYMENT_SOUND_FILES = {
     "oink": "pig_oink.mp3",
@@ -504,8 +506,8 @@ def _payment_sound_label(value):
     """Human-readable picker label for a `payment_sound` pref value."""
     for label, v in PAYMENT_SOUND_OPTIONS:
         if v == value:
-            return label
-    return "Off"
+            return tr(label)
+    return tr("Off")
 
 
 def _payment_sound_output(audio):
@@ -600,12 +602,12 @@ def _resolve_denom_key(setting, default="balance_denomination"):
 _WALLET_TYPE_DISPLAY = {
     "nwc": "Lightning",
     "lnbits": "Lightning",
-    "onchain": "On-chain",
+    "onchain": message("On-chain"),
 }
 
 
 def _friendly_wallet_type(wt):
-    return _WALLET_TYPE_DISPLAY.get(wt, wt)
+    return tr(_WALLET_TYPE_DISPLAY[wt]) if wt in _WALLET_TYPE_DISPLAY else wt
 
 
 # Slot-specific wallet-type radio options.
@@ -624,7 +626,7 @@ _WALLET_TYPE_OPTIONS_SLOT1 = [
     ("Nostr Wallet Connect", "nwc"),
 ]
 _WALLET_TYPE_OPTIONS_SLOT2 = [
-    ("On-chain (xpub or Bitcoin address)", "onchain"),
+    (message("On-chain (xpub or Bitcoin address)"), "onchain"),
 ]
 
 # Privacy nudge shown beneath the Wallet Type radio on the slot-2
@@ -632,7 +634,7 @@ _WALLET_TYPE_OPTIONS_SLOT2 = [
 # `note` field (added in MicroPythonOS#155); older firmwares without
 # the note field ignore it silently — the radio label change above
 # is the load-bearing UX, the note is the explanation.
-_SLOT2_WALLET_TYPE_NOTE = (
+_SLOT2_WALLET_TYPE_NOTE = message(
     "Tip: an xpub is more private than reusing a single address. With an "
     "xpub, the wallet derives a fresh receive address per payment so the "
     "people paying you can't see your full balance or each other's amounts; "
@@ -684,6 +686,15 @@ def _slot_credentials_present(prefs, slot):
     if wt == "onchain":
         return bool(prefs.get_string("onchain_xpub" + s))
     return False
+
+
+def _translate_rows(rows):
+    # Only declared UI labels. Placeholders can also hold user-entered
+    # names, addresses and keys, so translate static hints at their source.
+    for row in rows:
+        row["title"] = tr(row["title"])
+        if row.get("ui_options"):
+            row["ui_options"] = [(tr(label), value) for label, value in row["ui_options"]]
 
 
 class WalletSettingsActivity(SettingsActivity):
@@ -750,7 +761,7 @@ class WalletSettingsActivity(SettingsActivity):
             "_slot": self.slot,
         }
         if str(self.slot) == "2":
-            wallet_type_setting["note"] = _SLOT2_WALLET_TYPE_NOTE
+            wallet_type_setting["note"] = tr(_SLOT2_WALLET_TYPE_NOTE)
         self.settings = [
             wallet_type_setting,
             {"title": "LNBits URL", "key": "lnbits_url" + s,
@@ -758,21 +769,22 @@ class WalletSettingsActivity(SettingsActivity):
             {"title": "LNBits Read Key", "key": "lnbits_readkey" + s,
              "placeholder": "fd92e3f8168ba314dc22e54182784045", "should_show": _should_show_wallet_setting, "_slot": self.slot},
             {"title": "Lightning Address", "key": "lnbits_static_receive_code" + s,
-             "placeholder": "Will be fetched if empty.", "should_show": _should_show_wallet_setting, "_slot": self.slot,
+             "placeholder": tr("Will be fetched if empty."), "should_show": _should_show_wallet_setting, "_slot": self.slot,
              "changed_callback": static_cb},
             {"title": "Nostr Wallet Connect", "key": "nwc_url" + s,
              "placeholder": "nostr+walletconnect://69effe7b...", "should_show": _should_show_wallet_setting, "_slot": self.slot},
             {"title": "Lightning Address", "key": "nwc_static_receive_code" + s,
-             "placeholder": "Optional if present in NWC URL.", "should_show": _should_show_wallet_setting, "_slot": self.slot,
+             "placeholder": tr("Optional if present in NWC URL."), "should_show": _should_show_wallet_setting, "_slot": self.slot,
              "changed_callback": static_cb},
             {"title": "xpub or Bitcoin Address", "key": "onchain_xpub" + s,
-             "placeholder": "zpub6rF... or bc1q...", "should_show": _should_show_wallet_setting, "_slot": self.slot},
+             "placeholder": tr("zpub6rF... or bc1q..."), "should_show": _should_show_wallet_setting, "_slot": self.slot},
             {"title": "Blockbook URL", "key": "onchain_blockbook_url" + s,
              "placeholder": "https://btc1.trezor.io", "should_show": _should_show_wallet_setting, "_slot": self.slot},
             {"title": "Optional Fixed Receive Address", "key": "onchain_static_receive_code" + s,
-             "placeholder": "Auto-rotates if empty.", "should_show": _should_show_wallet_setting, "_slot": self.slot,
+             "placeholder": tr("Auto-rotates if empty."), "should_show": _should_show_wallet_setting, "_slot": self.slot,
              "changed_callback": static_cb},
         ]
+        _translate_rows(self.settings)
         piggy_scan_checks.add_scan_checks(self.settings, s)
         screen = lv.obj()
         screen.set_style_pad_all(DisplayMetrics.pct_of_width(2), lv.PART.MAIN)
@@ -861,29 +873,29 @@ def _customise_row_label(prefs, setting):
     if key == "payment_sound":
         return _payment_sound_label(prefs.get_string("payment_sound", "off"))
     if key.startswith("balance_denomination"):
-        return prefs.get_string(key, "sats")
+        return tr(prefs.get_string(key, "sats"))
     if key == "theme_override":
-        return {"light": "Light", "dark": "Dark"}.get(prefs.get_string("theme_override", ""))
+        return {"light": tr("Light"), "dark": tr("Dark")}.get(prefs.get_string("theme_override", ""))
     return None
 
 
 def _screen_lock_label(prefs):
     """What the Screen Lock row in Settings shows for the saved value."""
     if prefs.get_string("screen_lock", "off") == "on":
-        return "On - tapping disabled"
-    return "Off - tapping changes display"
+        return tr("On - tapping disabled")
+    return tr("Off - tapping changes display")
 
 
 def _combined_balance_label(prefs):
     """What the Combined Balance row in Settings shows for the saved value."""
     if prefs.get_string("combined_balance", "off") == "on":
-        return "On - Lightning + On-chain in both wallets"
-    return "Off - each wallet shows its own balance"
+        return tr("On - Lightning + On-chain")
+    return tr("Off - separate balances")
 
 
 def _wallet_row_label(prefs, slot):
     """What the Wallet row in Settings shows: the slot's wallet type."""
-    return _friendly_wallet_type(prefs.get_string("wallet_type" + _slot_suffix(slot), "not configured"))
+    return _friendly_wallet_type(prefs.get_string("wallet_type" + _slot_suffix(slot), tr("not configured")))
 
 
 class CustomiseSettingsActivity(SettingsActivity):
@@ -899,11 +911,11 @@ class CustomiseSettingsActivity(SettingsActivity):
         # set, use that; otherwise show whatever the OS theme resolves to.
         # (Using a literal map because MicroPython's str lacks .capitalize().)
         override = self.prefs.get_string("theme_override", "")
-        theme_display = {"light": "Light", "dark": "Dark"}
+        theme_display = {"light": tr("Light"), "dark": tr("Dark")}
         if override in theme_display:
             theme_label = theme_display[override]
         else:
-            theme_label = "Light" if AppearanceManager.is_light_mode() else "Dark"
+            theme_label = tr("Light") if AppearanceManager.is_light_mode() else tr("Dark")
         # Hero image and balance denomination are per-wallet-slot so the user
         # can keep their savings wallet on "₿" + Penguin while spending wallet
         # is "sats" + Piggy without one overwriting the other.
@@ -929,7 +941,7 @@ class CustomiseSettingsActivity(SettingsActivity):
         hero_name_key = "hero_name" + s
         hero_name_setting = {
             "title": "Hero Name", "key": hero_name_key,
-            "placeholder": self.prefs.get_string(hero_name_key) or "(none)",
+            "placeholder": self.prefs.get_string(hero_name_key) or tr("(none)"),
             "changed_callback": callbacks.get("hero_name"),
         }
         # Per-slot count of transactions to fetch + render. Range 1..42 via
@@ -969,7 +981,7 @@ class CustomiseSettingsActivity(SettingsActivity):
         self.settings = [
             {"title": "Balance Denomination", "key": denom_key, "ui": "activity",
              "activity_class": DenominationSettingsActivity,
-             "placeholder": self.prefs.get_string(denom_key, "sats"),
+             "placeholder": tr(self.prefs.get_string(denom_key, "sats")),
              "changed_callback": callbacks.get("denomination")},
             hero_setting,
             hero_name_setting,
@@ -979,6 +991,7 @@ class CustomiseSettingsActivity(SettingsActivity):
             payment_sound_setting,
             payment_animation_setting,
         ]
+        _translate_rows(self.settings)
         screen = lv.obj()
         screen.set_style_pad_all(DisplayMetrics.pct_of_width(2), lv.PART.MAIN)
         screen.set_flex_flow(lv.FLEX_FLOW.COLUMN)
@@ -1004,7 +1017,7 @@ class CustomiseSettingsActivity(SettingsActivity):
             # any chance to disturb the widget state.
             value_label = setting.get("value_label")
             if value_label:
-                value_label.set_text({"light": "Light", "dark": "Dark"}[new_value])
+                value_label.set_text({"light": tr("Light"), "dark": tr("Dark")}[new_value])
             # Defer theme reinit to the next LVGL tick so the current click
             # event finishes cleanly before LVGL re-themes everything. Calling
             # lv.theme_default_init() from inside an event handler causes the
@@ -1035,17 +1048,26 @@ class CustomiseSettingsActivity(SettingsActivity):
 
 class MainSettingsActivity(SettingsActivity):
     """Settings screen with a back-to-display button."""
+
     def onResume(self, screen):
         # MicroPythonOS rebuilds the rows each time this screen comes back,
         # and a row that opens a screen or toggles in place shows its
         # placeholder. Rows with a "_label" read theirs from the prefs again,
         # so a change made since (a Screen Lock toggle, a wallet set up in
         # the Wallet screen) stays shown.
+        language = piggy_i18n.configure(self.prefs)
+        extras = self.getIntent().extras
+        if language != extras.get("language") and extras.get("build_rows"):
+            extras["language"] = language
+            self.settings = extras["settings"] = extras["build_rows"]()
         for setting in self.settings:
             label = setting.get("_label")
             if label:
                 setting["placeholder"] = label(self.prefs)
         super().onResume(screen)
+        for setting in self.settings:
+            if setting.get("key") == piggy_i18n.PREFERENCE:
+                setting["value_label"].set_text(piggy_i18n.language_label(self.prefs, language))
         _add_floating_back_button(screen, self.finish)
 
     def startSettingActivity(self, setting):
@@ -1094,7 +1116,7 @@ class DenominationSettingsActivity(Activity):
         # Denomination placeholder (no glyph, no clue what it meant). Old
         # prefs with the legacy "symbol" value are auto-migrated in
         # DisplayWallet.onCreate.
-        ("\u20bf symbol", "\u20bf symbol"),
+        (message("\u20bf symbol"), "\u20bf symbol"),
         ("bits", "bits"),
         ("micro-BTC", "ubtc"),
         ("milli-BTC", "mbtc"),
@@ -1118,8 +1140,8 @@ class DenominationSettingsActivity(Activity):
         _apply_screen_theme(screen)
 
         title = lv.label(screen)
-        title.set_text("Balance Denomination")
-        title.set_style_text_font(lv.font_montserrat_16, lv.PART.MAIN)
+        title.set_text(tr("Balance Denomination"))
+        title.set_style_text_font(FontManager.getFont(size=16), lv.PART.MAIN)
 
         # 2-column grid for radio buttons
         grid = lv.obj(screen)
@@ -1133,7 +1155,7 @@ class DenominationSettingsActivity(Activity):
         self.checkboxes = []
         for i, (label_text, value) in enumerate(self.DENOMINATIONS):
             cb = lv.checkbox(grid)
-            cb.set_text(label_text)
+            cb.set_text(tr(label_text))
             cb.set_width(lv.pct(48))
             # Radio style (circular indicator)
             style_radio = lv.style_t()
@@ -1162,14 +1184,14 @@ class DenominationSettingsActivity(Activity):
         cancel_btn.set_size(lv.pct(45), lv.SIZE_CONTENT)
         cancel_btn.set_style_opa(lv.OPA._70, lv.PART.MAIN)
         cancel_label = lv.label(cancel_btn)
-        cancel_label.set_text("Cancel")
+        cancel_label.set_text(tr("Cancel"))
         cancel_label.center()
         cancel_btn.add_event_cb(lambda e: self.finish(), lv.EVENT.CLICKED, None)
 
         save_btn = lv.button(btn_cont)
         save_btn.set_size(lv.pct(45), lv.SIZE_CONTENT)
         save_label = lv.label(save_btn)
-        save_label.set_text("Save")
+        save_label.set_text(tr("Save"))
         save_label.center()
         save_btn.add_event_cb(lambda e: self._save(), lv.EVENT.CLICKED, None)
 
@@ -1198,7 +1220,7 @@ class DenominationSettingsActivity(Activity):
             # Update the value label on the parent settings screen
             value_label = self.setting.get("value_label") if self.setting else None
             if value_label:
-                value_label.set_text(new_value)
+                value_label.set_text(tr(new_value))
             self.finish()
             # Call changed_callback
             changed_callback = self.setting.get("changed_callback") if self.setting else None
@@ -1235,11 +1257,11 @@ class PaymentSoundSettingsActivity(Activity):
         _apply_screen_theme(screen)
 
         title = lv.label(screen)
-        title.set_text("Payment Sound")
-        title.set_style_text_font(lv.font_montserrat_16, lv.PART.MAIN)
+        title.set_text(tr("Payment Sound"))
+        title.set_style_text_font(FontManager.getFont(size=16), lv.PART.MAIN)
 
         hint = lv.label(screen)
-        hint.set_text("Tap an option to hear it")
+        hint.set_text(tr("Tap an option to hear it"))
         hint.set_style_text_opa(lv.OPA._70, lv.PART.MAIN)
 
         col = lv.obj(screen)
@@ -1253,7 +1275,7 @@ class PaymentSoundSettingsActivity(Activity):
         self.checkboxes = []
         for i, (label_text, value) in enumerate(PAYMENT_SOUND_OPTIONS):
             cb = lv.checkbox(col)
-            cb.set_text(label_text)
+            cb.set_text(tr(label_text))
             cb.set_width(lv.pct(100))
             style_radio = lv.style_t()
             style_radio.init()
@@ -1272,7 +1294,7 @@ class PaymentSoundSettingsActivity(Activity):
         done_btn = lv.button(screen)
         done_btn.set_size(lv.pct(100), lv.SIZE_CONTENT)
         done_label = lv.label(done_btn)
-        done_label.set_text("Done")
+        done_label.set_text(tr("Done"))
         done_label.center()
         done_btn.add_event_cb(lambda e: self.finish(), lv.EVENT.CLICKED, None)
 
@@ -1313,7 +1335,7 @@ class PaymentSoundSettingsActivity(Activity):
         editor.commit()
         value_label = self.setting.get("value_label")
         if value_label:
-            value_label.set_text(label_text)
+            value_label.set_text(tr(label_text))
         # Always call it, even for a re-tap of the same value: the callback
         # is the preview, and hearing it again is the point.
         changed_callback = self.setting.get("changed_callback")
@@ -1324,13 +1346,13 @@ class PaymentSoundSettingsActivity(Activity):
         self._close_popup()
         mbox = lv.msgbox()
         mbox.set_width(DisplayMetrics.pct_of_width(75))
-        mbox.add_title("Update MicroPythonOS")
-        mbox.add_text(
+        mbox.add_title(tr("Update MicroPythonOS"))
+        mbox.add_text(tr(
             "\"{}\" needs MicroPythonOS {} or later, and this device runs {}. "
-            "Update the firmware with the OSUpdate app to use this sound.".format(
-                label_text, ".".join(str(n) for n in MP3_MIN_RELEASE),
-                release or "an older version"))
-        ok_btn = mbox.add_footer_button("OK")
+            "Update the firmware with the OSUpdate app to use this sound.").format(
+                tr(label_text), ".".join(str(n) for n in MP3_MIN_RELEASE),
+                release or tr("an older version")))
+        ok_btn = mbox.add_footer_button(tr("OK"))
         ok_btn.add_event_cb(self._close_popup, lv.EVENT.CLICKED, None)
         # Boards driven by buttons need the OK button in the focus group.
         focusgroup = lv.group_get_default()
@@ -1397,8 +1419,8 @@ class HeroImageSettingsActivity(Activity):
         options_col.set_flex_flow(lv.FLEX_FLOW.COLUMN)
 
         title = lv.label(options_col)
-        title.set_text("Hero Image")
-        title.set_style_text_font(lv.font_montserrat_16, lv.PART.MAIN)
+        title.set_text(tr("Hero Image"))
+        title.set_style_text_font(FontManager.getFont(size=16), lv.PART.MAIN)
 
         # One shared pair of radio styles for every option.
         self._radio_style = lv.style_t()
@@ -1417,14 +1439,14 @@ class HeroImageSettingsActivity(Activity):
                 self._add_option(options_col, current, option)
         # The user's own picture: a radio once one is imported, and a button
         # that opens the file picker on the SD card or the device's storage.
-        self._add_section_heading(options_col, "Your Own")
+        self._add_section_heading(options_col, message("Your Own"))
         self._custom_index = len(self.checkboxes)
         self._add_option(options_col, current, (CUSTOM_HERO_LABEL, CUSTOM_HERO_VALUE))
         if not has_custom:
             self.checkboxes[self._custom_index].add_flag(lv.obj.FLAG.HIDDEN)
         self.choose_btn = lv.button(options_col)
         self.choose_label = lv.label(self.choose_btn)
-        self.choose_label.set_text(CHOOSE_IMAGE_TEXT)
+        self.choose_label.set_text(tr(CHOOSE_IMAGE_TEXT))
         self.choose_label.center()
         self.choose_btn.add_event_cb(self._choose_image_file, lv.EVENT.CLICKED, None)
         # On boards with a camera: take a photo instead.
@@ -1433,7 +1455,7 @@ class HeroImageSettingsActivity(Activity):
         if piggy_hero_camera.available():
             self.photo_btn = lv.button(options_col)
             self.photo_label = lv.label(self.photo_btn)
-            self.photo_label.set_text(TAKE_PHOTO_TEXT)
+            self.photo_label.set_text(tr(TAKE_PHOTO_TEXT))
             self.photo_label.center()
             self.photo_btn.add_event_cb(self._take_photo, lv.EVENT.CLICKED, None)
         self._add_section_heading(options_col, "")
@@ -1461,7 +1483,7 @@ class HeroImageSettingsActivity(Activity):
         done_btn = lv.button(side_col)
         done_btn.set_size(lv.pct(100), lv.SIZE_CONTENT)
         done_label = lv.label(done_btn)
-        done_label.set_text("Done")
+        done_label.set_text(tr("Done"))
         done_label.center()
         done_btn.add_event_cb(lambda e: self.finish(), lv.EVENT.CLICKED, None)
 
@@ -1491,7 +1513,7 @@ class HeroImageSettingsActivity(Activity):
 
     def _add_section_heading(self, parent, text):
         heading = lv.label(parent)
-        heading.set_text(text)
+        heading.set_text(tr(text))
         heading.set_style_text_opa(lv.OPA._70, lv.PART.MAIN)
         heading.set_style_pad_top(6, lv.PART.MAIN)
 
@@ -1499,7 +1521,7 @@ class HeroImageSettingsActivity(Activity):
         idx = len(self.checkboxes)
         label_text, value = option
         cb = lv.checkbox(parent)
-        cb.set_text(label_text)
+        cb.set_text(tr(label_text))
         cb.set_width(lv.pct(100))
         cb.add_style(self._radio_style, lv.PART.INDICATOR)
         cb.add_style(self._radio_checked_style, lv.PART.INDICATOR | lv.STATE.CHECKED)
@@ -1556,10 +1578,10 @@ class HeroImageSettingsActivity(Activity):
         editor.commit()
         value_label = self.setting.get("value_label")
         if value_label:
-            value_label.set_text(label_text)
+            value_label.set_text(tr(label_text))
         # The Customise screen rebuilds its rows from the placeholder when it
         # comes back, so the row shows the new choice there too.
-        self.setting["placeholder"] = label_text
+        self.setting["placeholder"] = tr(label_text)
         changed_callback = self.setting.get("changed_callback")
         if changed_callback:
             changed_callback(new_value)
@@ -1586,7 +1608,7 @@ class HeroImageSettingsActivity(Activity):
             return
         path = piggy_hero_import.first_image_path((result.get("data") or {}).get("paths"))
         if path is None:
-            self._show_popup("Choose an image", MSG_PICK_A_FILE)
+            self._show_popup(message("Choose an image"), MSG_PICK_A_FILE)
             return
         self._set_importing(True)
         # The decode blocks the screen for a few seconds, so start it once
@@ -1603,12 +1625,12 @@ class HeroImageSettingsActivity(Activity):
             new_path = piggy_hero_import.import_image(path, self._suffix, box_w, box_h)
         except piggy_hero_import.HeroImportError as e:
             self._set_importing(False)
-            self._show_popup("Can't use this image", str(e))
+            self._show_popup(message("Can't use this image"), str(e))
             return
         except Exception as e:
             print("hero image import failed: {}".format(e))
             self._set_importing(False)
-            self._show_popup("Can't use this image", piggy_hero_import.MSG_UNREADABLE)
+            self._show_popup(message("Can't use this image"), piggy_hero_import.MSG_UNREADABLE)
             return
         self._use_new_image(new_path)
 
@@ -1635,12 +1657,12 @@ class HeroImageSettingsActivity(Activity):
                 photo.get("cf"), photo.get("rotation") or 0, self._suffix, box_w, box_h)
         except piggy_hero_import.HeroImportError as e:
             self._set_importing(False)
-            self._show_popup("Can't use this photo", str(e))
+            self._show_popup(message("Can't use this photo"), str(e))
             return
         except Exception as e:
             print("hero photo import failed: {}".format(e))
             self._set_importing(False)
-            self._show_popup("Can't use this photo", piggy_hero_import.MSG_PHOTO_UNUSABLE)
+            self._show_popup(message("Can't use this photo"), piggy_hero_import.MSG_PHOTO_UNUSABLE)
             return
         self._use_new_image(new_path)
 
@@ -1663,7 +1685,7 @@ class HeroImageSettingsActivity(Activity):
             editor.put_string(self._key, old_hero)
             editor.commit()
             self._set_importing(False)
-            self._show_popup("Not enough storage", piggy_hero_import.MSG_NO_SPACE)
+            self._show_popup(message("Not enough storage"), piggy_hero_import.MSG_NO_SPACE)
             return
         if old_path != new_path:
             piggy_hero_import.remove_quietly(old_path)
@@ -1683,10 +1705,10 @@ class HeroImageSettingsActivity(Activity):
             if importing:
                 button.add_state(lv.STATE.DISABLED)
             else:
-                button_label.set_text(idle_text)
+                button_label.set_text(tr(idle_text))
                 button.remove_state(lv.STATE.DISABLED)
         if importing:
-            (label or self.choose_label).set_text(text)
+            (label or self.choose_label).set_text(tr(text))
 
     def onPause(self, screen):
         # The popup lives on the top layer, so it would outlive this screen.
@@ -1703,9 +1725,9 @@ class HeroImageSettingsActivity(Activity):
         self._close_popup()
         mbox = lv.msgbox()
         mbox.set_width(DisplayMetrics.pct_of_width(75))
-        mbox.add_title(title)
-        mbox.add_text(text)
-        ok_btn = mbox.add_footer_button("OK")
+        mbox.add_title(tr(title))
+        mbox.add_text(tr(text))
+        ok_btn = mbox.add_footer_button(tr("OK"))
         ok_btn.add_event_cb(self._close_popup, lv.EVENT.CLICKED, None)
         # Boards driven by buttons need the OK button in the focus group.
         focusgroup = lv.group_get_default()
@@ -1809,6 +1831,7 @@ class DisplayWallet(Activity):
 
     def onCreate(self):
         self.prefs = SharedPreferences("com.lightningpiggy.displaywallet")
+        self._language = piggy_i18n.configure(self.prefs)
         # Hidden easter egg: triple-tap the wallet-type indicator to play.
         self._egg_count = 0
         self._egg_last = 0
@@ -2187,13 +2210,13 @@ class DisplayWallet(Activity):
 
         welcome_title = lv.label(self.welcome_container)
         welcome_title.set_text("Lightning Piggy")
-        welcome_title.set_style_text_font(lv.font_montserrat_24, lv.PART.MAIN)
+        welcome_title.set_style_text_font(FontManager.getFont(size=24), lv.PART.MAIN)
         welcome_title.set_style_margin_top(DisplayMetrics.pct_of_height(2), lv.PART.MAIN)
         welcome_title.add_flag(lv.obj.FLAG.CLICKABLE)
 
         welcome_subtitle = lv.label(self.welcome_container)
-        welcome_subtitle.set_text("An electronic piggy bank that accepts\nBitcoin sent over lightning")
-        welcome_subtitle.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
+        self.welcome_subtitle = welcome_subtitle
+        welcome_subtitle.set_style_text_font(FontManager.getFont(size=12), lv.PART.MAIN)
         welcome_subtitle.set_style_text_color(lv.color_hex(0x888888), lv.PART.MAIN)
         welcome_subtitle.set_long_mode(lv.label.LONG_MODE.WRAP)
         welcome_subtitle.set_width(lv.pct(90))
@@ -2201,13 +2224,8 @@ class DisplayWallet(Activity):
         welcome_subtitle.add_flag(lv.obj.FLAG.CLICKABLE)
 
         welcome_instructions = lv.label(self.welcome_container)
-        welcome_instructions.set_text(
-            "To get started you will first need to setup a "
-            "bitcoin enabled wallet, and then connect to it "
-            "in this app. Visit lightningpiggy.com/build/ "
-            "for instructions."
-        )
-        welcome_instructions.set_style_text_font(lv.font_montserrat_12, lv.PART.MAIN)
+        self.welcome_instructions = welcome_instructions
+        welcome_instructions.set_style_text_font(FontManager.getFont(size=12), lv.PART.MAIN)
         welcome_instructions.set_long_mode(lv.label.LONG_MODE.WRAP)
         welcome_instructions.set_width(lv.pct(90))
         welcome_instructions.set_style_text_align(lv.TEXT_ALIGN.CENTER, lv.PART.MAIN)
@@ -2215,8 +2233,8 @@ class DisplayWallet(Activity):
         welcome_instructions.add_flag(lv.obj.FLAG.CLICKABLE)
 
         welcome_qr_label = lv.label(self.welcome_container)
-        welcome_qr_label.set_text("Scan for more info:")
-        welcome_qr_label.set_style_text_font(lv.font_montserrat_10, lv.PART.MAIN)
+        self.welcome_qr_label = welcome_qr_label
+        welcome_qr_label.set_style_text_font(FontManager.getFont(size=10), lv.PART.MAIN)
         welcome_qr_label.set_style_text_color(lv.color_hex(0x888888), lv.PART.MAIN)
         welcome_qr_label.set_style_margin_top(DisplayMetrics.pct_of_height(2), lv.PART.MAIN)
         welcome_qr_label.add_flag(lv.obj.FLAG.CLICKABLE)
@@ -2241,10 +2259,11 @@ class DisplayWallet(Activity):
         welcome_setup_btn.add_event_cb(self.settings_button_tap, lv.EVENT.CLICKED, None)
         add_focus_border(welcome_setup_btn)
         welcome_setup_label = lv.label(welcome_setup_btn)
-        welcome_setup_label.set_text(lv.SYMBOL.SETTINGS + " Setup")
-        welcome_setup_label.set_style_text_font(lv.font_montserrat_16, lv.PART.MAIN)
+        self.welcome_setup_label = welcome_setup_label
+        welcome_setup_label.set_style_text_font(FontManager.getFont(size=16), lv.PART.MAIN)
         welcome_setup_label.set_style_text_color(self._icon_color(), lv.PART.MAIN)
         welcome_setup_label.center()
+        self._translate_welcome()
 
         # === Splash Screen (logo shown for 2 seconds on first launch) ===
         self.splash_container = lv.obj(self.main_screen)
@@ -2288,8 +2307,39 @@ class DisplayWallet(Activity):
         # every error, so this is purely a safety net.
         self._stale_timer = lv.timer_create(self._stale_timer_tick, 60000, None)
 
+    def _translate_welcome(self):
+        self.welcome_subtitle.set_text(tr("An electronic piggy bank that accepts\nBitcoin sent over lightning"))
+        self.welcome_instructions.set_text(tr(
+            "To get started you will first need to setup a "
+            "bitcoin enabled wallet, and then connect to it "
+            "in this app. Visit lightningpiggy.com/build/ "
+            "for instructions."
+        ))
+        self.welcome_qr_label.set_text(tr("Scan for more info:"))
+        self.welcome_setup_label.set_text(lv.SYMBOL.SETTINGS + " " + tr("Setup"))
+
+    _status = None
+
+    def _show_status(self, template, *args):
+        rendered = tr(template).format(*args)
+        self._status = (template, args, rendered)
+        self.payments_label.set_text(rendered)
+
+    def _refresh_status(self):
+        # A payment or a cached list may have replaced the last status.
+        # Only redraw the original message if it is still on screen.
+        if self._status:
+            template, args, rendered = self._status
+            if self.payments_label.get_text() == rendered:
+                self._show_status(template, *args)
+
     def onResume(self, main_screen):
         super().onResume(main_screen)
+        language = piggy_i18n.configure(self.prefs)
+        if language != self._language:
+            self._language = language
+            self._translate_welcome()
+            self._refresh_status()
         # Start — or re-attach — the ESP32 BOOT-button watcher (short press
         # swaps the active wallet, long press opens Settings; no-op on
         # desktop builds without machine.Pin). This is the only call site:
@@ -2954,7 +3004,7 @@ class DisplayWallet(Activity):
                     self.prefs.get_string("lnbits_static_receive_code" + s))
                 self.redraw_static_receive_code_cb()
             except Exception as e:
-                self.error_cb(f"Couldn't initialize LNBits wallet because: {e}")
+                self.error_cb(tr("Couldn't initialize LNBits wallet because: {}").format(e))
                 return
         elif wallet_type == "nwc":
             try:
@@ -2963,7 +3013,7 @@ class DisplayWallet(Activity):
                     wallet_cache.nwc_receive_override(self.prefs, s))
                 self.redraw_static_receive_code_cb()
             except Exception as e:
-                self.error_cb(f"Couldn't initialize NWC Wallet because: {e}")
+                self.error_cb(tr("Couldn't initialize NWC Wallet because: {}").format(e))
                 return
         elif wallet_type == "onchain":
             try:
@@ -2977,10 +3027,10 @@ class DisplayWallet(Activity):
                 self.wallet.static_receive_code = self.prefs.get_string("onchain_static_receive_code" + s)
                 self.redraw_static_receive_code_cb()
             except Exception as e:
-                self.error_cb(f"Couldn't initialize On-chain wallet because: {e}")
+                self.error_cb(tr("Couldn't initialize On-chain wallet because: {}").format(e))
                 return
         else:
-            self.error_cb(f"No or unsupported wallet type configured: '{wallet_type}'")
+            self.error_cb(tr("No or unsupported wallet type configured: '{}'").format(wallet_type))
             return
         # Per-slot user setting overrides each wallet class's hard-coded
         # `PAYMENTS_TO_SHOW = 21` default. LNBits / NWC use this as the
@@ -3006,7 +3056,7 @@ class DisplayWallet(Activity):
         if not painted_from_cache and not (hasattr(self, '_last_balance') and self._last_balance):
             self.balance_label.set_text(lv.SYMBOL.REFRESH)
             self.balance_unit_label.set_text("")
-            self.payments_label.set_text(f"\nConnecting to {wallet_type} backend.\n\nIf this takes too long, it might be down or something's wrong with the settings.")
+            self._show_status("\nConnecting to {} backend.\n\nIf this takes too long, it might be down or something's wrong with the settings.", wallet_type)
         # by now, self.wallet can be assumed
         self.wallet.start(self.balance_updated_cb, self.redraw_payments_cb, self.redraw_static_receive_code_cb, self.error_cb)
         # Hook the per-poll success signal so the stale indicator resets
@@ -3124,7 +3174,7 @@ class DisplayWallet(Activity):
             self._paint_from_cache(wallet_type, slot)
         # Don't overwrite cached data with offline message
         if not (hasattr(self, '_last_balance') and self._last_balance):
-            self.payments_label.set_text(f"WiFi is not connected, can't talk to wallet...")
+            self._show_status("WiFi is not connected, can't talk to wallet...")
 
     def show_welcome_screen(self):
         """Hide wallet widgets, show welcome container."""
@@ -3711,11 +3761,11 @@ class DisplayWallet(Activity):
                 # its first fetch, so we rely on the fetch_payments triggered
                 # inside handle_new_balance to repaint.
                 if not (hasattr(self, '_last_balance') and self._last_balance):
-                    self.payments_label.set_text("Connected.\nNo payments yet.")
+                    self._show_status("Connected.\nNo payments yet.")
             else:
                 self.payments_label.set_text(str(self.wallet.payment_list))
         else:
-            self.payments_label.set_text("Connected.")
+            self._show_status("Connected.")
 
         # Paint the final balance synchronously before handing off to the
         # animator. Two edge cases were leaving the screen blank until the
@@ -3811,6 +3861,9 @@ class DisplayWallet(Activity):
             if hasattr(self, '_last_balance') and self._last_balance:
                 print(f"WARNING: {error} (keeping cached data on screen)")
             else:
+                # Avoid retaining the error and its traceback as a status.
+                if isinstance(error, piggy_i18n.WalletError):
+                    error = error.display_text()
                 self.payments_label.set_text(str(error))
         # An error means time-since-last-success keeps growing. Recompute
         # the tier opportunistically so the dot updates without waiting
@@ -3823,6 +3876,12 @@ class DisplayWallet(Activity):
         self.destination = MainSettingsActivity  # prevent wallet.stop() in onPause
         intent = Intent(activity_class=MainSettingsActivity)
         intent.putExtra("prefs", self.prefs)
+        intent.putExtra("language", piggy_i18n.configure(self.prefs))
+        intent.putExtra("settings", self._settings_rows())
+        intent.putExtra("build_rows", self._settings_rows)
+        self.startActivity(intent)
+
+    def _settings_rows(self):
         # "Wallet" always points at the *active* slot (so editing this row
         # changes the wallet the user is looking at). One row is
         # contextual: if no slot-2 wallet exists, show "Add wallet" at the
@@ -3854,7 +3913,7 @@ class DisplayWallet(Activity):
              "_callbacks": _wallet_callbacks},
             {"title": "Customise", "key": "customise", "ui": "activity",
              "activity_class": CustomiseSettingsActivity,
-             "placeholder": "Balance denomination, hero image, payment sound and animation",
+             "placeholder": tr("Unit, hero image, sound and animation"),
              "_callbacks": {"denomination": self._on_denomination_changed, "hero_image": self._on_hero_image_changed, "hero_name": self._on_hero_name_changed, "payments_to_show": self._on_payments_to_show_changed, "payment_sound": self._on_payment_sound_changed, "payment_animation": self._on_payment_animation_changed}},
             {"title": "Screen Lock", "key": "screen_lock", "activity_class": True,
              "placeholder": _screen_lock_label(self.prefs),
@@ -3884,7 +3943,7 @@ class DisplayWallet(Activity):
                 "key": "wallet_type",
                 "ui": "activity",
                 "activity_class": WalletSettingsActivity,
-                "placeholder": "Track an xpub alongside your Lightning wallet",
+                "placeholder": tr("Track an xpub alongside Lightning"),
                 "_slot": other_slot,
                 "_callbacks": _wallet_callbacks,
             })
@@ -3893,13 +3952,14 @@ class DisplayWallet(Activity):
             # friendly display name (e.g. "Lightning" for nwc/lnbits)
             # rather than the raw stored value.
             settings_rows.insert(-1, {
-                "title": "Switch to " + _friendly_wallet_type(other_wallet_type),
+                "title": tr("Switch to {}").format(_friendly_wallet_type(other_wallet_type)),
                 "key": "__switch_active_wallet",
                 "activity_class": True,  # routed inline by MainSettingsActivity
-                "placeholder": "Flip the active wallet",
+                "placeholder": tr("Flip the active wallet"),
             })
-        intent.putExtra("settings", settings_rows)
-        self.startActivity(intent)
+        _translate_rows(settings_rows)
+        settings_rows.insert(2, piggy_i18n.language_setting())
+        return settings_rows
 
     HERO_CYCLE = [value for _, value in HERO_OPTIONS]
     DENOMINATION_CYCLE = ["sats", "₿ symbol", "bits", "ubtc", "mbtc", "btc"]
@@ -3958,7 +4018,7 @@ class DisplayWallet(Activity):
             self.payments_label.set_text(str(self.wallet.payment_list))
 
     def main_ui_set_defaults(self):
-        self.balance_label.set_text("Welcome!")
+        self.balance_label.set_text(tr("Welcome!"))
         self.balance_unit_label.set_text("")
         self.payments_label.set_text(lv.SYMBOL.REFRESH)
 

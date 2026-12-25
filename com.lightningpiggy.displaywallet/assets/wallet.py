@@ -1,6 +1,7 @@
 import asyncio
 import json
 
+from piggy_i18n import WalletError
 from mpos import TaskManager
 
 from unique_sorted_list import UniqueSortedList
@@ -217,7 +218,7 @@ class Wallet:
         try:
             return await asyncio.wait_for(fetch, self.FETCH_TIMEOUT_SECONDS)
         except asyncio.TimeoutError:
-            raise RuntimeError("No answer within {} seconds".format(self.FETCH_TIMEOUT_SECONDS))
+            raise WalletError("No answer within {} seconds", self.FETCH_TIMEOUT_SECONDS)
 
     def handle_error(self, e):
         if self.error_cb:
