@@ -5,6 +5,7 @@ import lvgl as lv
 from mpos import Activity, add_focus_border, AppearanceManager, Intent, ConnectivityManager, MposKeyboard, NumberFormat, DisplayMetrics, SharedPreferences, SettingsActivity, TaskManager, WidgetAnimator, FontManager
 
 from confetti import Confetti
+from payment_effects import PaymentEffects
 from piggy_head_zoom import HeadZoom
 from fullscreen_qr import FullscreenQR
 from payment import Payment, format_sats_as
@@ -410,12 +411,12 @@ def _custom_hero_zoom(box_w, image_w):
 # alongside the confetti. Value is a single device-wide pref, `payment_sound`:
 # "off" (default), one of the sounds, or "random" (any of them). Sound files live in res/sounds/;
 # see res/sounds/CREDITS.md for their licenses.
-# Payment animation: the confetti burst on a received payment. Device-wide
-# pref `payment_animation`: "confetti" (default) or "none". Unknown values
-# keep today's behaviour (confetti) so a stale pref never silences it.
+# Retain the legacy confetti preference for existing installs.
 PAYMENT_ANIMATION_OPTIONS = [
-    ("None", "none"),
-    ("Confetti", "confetti"),
+    ("Lightning strikes", "lightning"),
+    ("Bubbles", "bubbles"),
+    ("Graffiti", "graffiti"),
+    ("Off", "none"),
 ]
 
 
@@ -941,7 +942,7 @@ class CustomiseSettingsActivity(SettingsActivity):
         payment_animation_setting = {
             "title": "Payment Animation", "key": "payment_animation", "ui": "radiobuttons",
             "ui_options": PAYMENT_ANIMATION_OPTIONS,
-            "default_value": "confetti",
+            "default_value": "lightning",
             "changed_callback": callbacks.get("payment_animation"),
         }
         self.settings = [
@@ -1791,6 +1792,7 @@ class DisplayWallet(Activity):
     splash_shown = False
 
     # confetti:
+    effects = None
     confetti = None
     confetti_duration = 15000
     head_zoom = None
@@ -2055,8 +2057,9 @@ class DisplayWallet(Activity):
     def onStart(self, main_screen):
         self.main_ui_set_defaults()
 
-        # Initialize Confetti
-        self.confetti = Confetti(main_screen, self.ICON_PATH, self.CONFETTI_ASSET_PATH, self.confetti_duration)
+        # Prepare the timer owner. Allocate drawing objects only during an effect.
+        if self.effects is None:
+            self.effects = PaymentEffects()
 
         # (The ESP32 BOOT-button watcher is started from onResume — the
         # framework always fires onResume right after onStart on launch,
@@ -2251,6 +2254,7 @@ class DisplayWallet(Activity):
         return (wt, slot)
 
     def onPause(self, main_screen):
+        self._stop_effects()
         leaving_app = self.destination not in (FullscreenQR, MainSettingsActivity)
         if self.wallet and leaving_app:
             self.wallet.stop() # don't stop the wallet for fullscreen QR or settings
@@ -2286,7 +2290,11 @@ class DisplayWallet(Activity):
             self._stale_timer = None
         if self.head_zoom:
             self.head_zoom.stop()
-        # would be good to cleanup lv.layer_top() of those confetti images
+        self._stop_effects()
+        if self.confetti:
+            for image in self.confetti.confetti_images:
+                image.delete()
+            self.confetti = None
 
     # ---- ESP32 BOOT button (GPIO0) handling ----------------------------------
 
@@ -2438,6 +2446,7 @@ class DisplayWallet(Activity):
         fire network_changed to start the new wallet. Mirrors the swap path
         in onResume — used when the swap is triggered from outside the
         Settings round-trip (e.g. by the BOOT button)."""
+        self._stop_effects()
         old_wallet = self.wallet
         if old_wallet:
             old_wallet.stop()
@@ -2875,6 +2884,7 @@ class DisplayWallet(Activity):
         if not wallet_type:
             self.show_welcome_screen()
             return
+        self._stop_effects()
         if self.wallet:
             self.wallet.stop()
         self._stop_other_wallet()
@@ -3091,7 +3101,7 @@ class DisplayWallet(Activity):
             print(f"payment sound failed: {e}")
 
     def _payment_animation_enabled(self):
-        return _payment_animation_enabled(self.prefs.get_string("payment_animation", "confetti"))
+        return _payment_animation_enabled(self.prefs.get_string("payment_animation", "lightning"))
 
     def _start_confetti(self, sound):
         """Start the animation for `sound`, the payment sound that plays
@@ -3102,6 +3112,8 @@ class DisplayWallet(Activity):
         zoom = _PAYMENT_SOUND_ZOOM.get(sound)
         if zoom and self._start_head_zoom(zoom):
             return True
+        if not self.confetti:
+            self.confetti = Confetti(self.main_screen, self.ICON_PATH, self.CONFETTI_ASSET_PATH, self.confetti_duration)
         self.confetti.start()
         return False
 
@@ -3124,24 +3136,44 @@ class DisplayWallet(Activity):
             self.confetti._clear_confetti()
         return True
 
+    def _stop_effects(self):
+        if self.effects:
+            self.effects.stop()
+        if self.confetti:
+            self.confetti.stop()
+            self.confetti._clear_confetti()
+
+    def _show_effect(self, choice, sound):
+        # Keep a saved legacy animation and its sound-specific zoom working.
+        if choice == "confetti":
+            if self.effects:
+                self.effects.stop()
+            return self._start_confetti(sound)
+        self._stop_effects()
+        if self.head_zoom:
+            self.head_zoom.stop()
+        if _payment_animation_enabled(choice):
+            if self.effects is None:
+                self.effects = PaymentEffects()
+            self.effects.start(choice)
+        return False
+
     def _celebrate_payment(self):
-        """Animation and sound for a received payment. The sound is chosen
-        once, so with "random" the animation follows the sound that plays."""
         sound = _resolve_payment_sound(self.prefs.get_string("payment_sound", "off"))
-        zoom = self._payment_animation_enabled() and self._start_confetti(sound)
+        zoom = False
+        try:
+            zoom = self._show_effect(self.prefs.get_string("payment_animation", "lightning"), sound)
+        except Exception as e:
+            print("Payment animation unavailable", type(e))
         player = self._play_payment_sound(sound)
         if zoom:
             self.head_zoom.follow(player)
 
     def _on_payment_animation_changed(self, new_value):
-        # Preview: switching confetti on fires one burst so the choice is
-        # visible right away (the stock radio screen reports after Save).
-        # No sound plays here, so "random" previews the usual confetti.
-        if _payment_animation_enabled(new_value) and self.confetti:
-            try:
-                self._start_confetti(self.prefs.get_string("payment_sound", "off"))
-            except Exception as e:
-                print(f"confetti preview failed: {e}")
+        try:
+            self._show_effect(new_value, self.prefs.get_string("payment_sound", "off"))
+        except Exception as e:
+            print("Animation preview unavailable", type(e))
 
     def _on_payment_sound_changed(self, new_value):
         # Preview the newly chosen sound so the user hears what they picked

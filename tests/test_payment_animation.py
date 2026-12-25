@@ -2,7 +2,7 @@
 Unit tests for the Payment Animation setting helper.
 
 `payment_animation` pref: "none" disables the confetti burst on a received
-payment; "confetti" (default) and anything unknown keep it, so a stale or
+payment; "lightning" (default) and anything unknown keep it, so a stale or
 mistyped pref never silently turns the celebration off.
 
 Usage:
@@ -20,13 +20,13 @@ class TestPaymentAnimation(unittest.TestCase):
     def test_confetti_enables(self):
         self.assertTrue(_payment_animation_enabled("confetti"))
 
-    def test_unknown_and_empty_keep_confetti(self):
+    def test_unknown_and_empty_keep_animation(self):
         self.assertTrue(_payment_animation_enabled(""))
         self.assertTrue(_payment_animation_enabled("sparkles"))
         self.assertTrue(_payment_animation_enabled(None))
 
     def test_options(self):
-        self.assertEqual([v for _, v in PAYMENT_ANIMATION_OPTIONS], ["none", "confetti"])
+        self.assertEqual([v for _, v in PAYMENT_ANIMATION_OPTIONS], ["lightning", "bubbles", "graffiti", "none"])
 
 if __name__ == "__main__":
     unittest.main()
