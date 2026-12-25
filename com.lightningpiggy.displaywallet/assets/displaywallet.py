@@ -724,10 +724,18 @@ class WalletSettingsActivity(SettingsActivity):
         }
         if s:
             wallet_type_setting["note"] = _SLOT2_WALLET_TYPE_NOTE
+        from wallet_themes import options
+        design = "wallet_style" + s
+        has_card = lambda row: self.prefs.get_string(design, "original") != "original"
         self.settings = [
             wallet_type_setting,
             {"title": "Wallet name", "key": "hero_name" + s,
              "placeholder": "Name shown in the wallet menu"},
+            {"title": "Design", "key": design, "ui": "radiobuttons",
+             "ui_options": options(), "default_value": "original"},
+            {"title": "Savings target (sats)", "key": "savings_target" + s,
+             "note": "Whole sats, digits only. Clear to turn off.", "should_show": has_card},
+            {"title": "Savings goal name", "key": "savings_name" + s, "should_show": has_card},
             {"title": "LNBits URL", "key": "lnbits_url" + s,
              "placeholder": "https://demo.lnbits.com", "should_show": _should_show_wallet_setting, "_slot": self.slot},
             {"title": "LNBits Read Key", "key": "lnbits_readkey" + s,
@@ -842,7 +850,8 @@ def _activity_text(app, message, payments=None):
 
 
 def _style_settings(activity, screen):
-    style = activity.prefs.get_string("wallet_style", "original")
+    slot = getattr(activity, "slot", activity.prefs.get_string("active_wallet_slot", "1"))
+    style = activity.prefs.get_string("wallet_style" + _slot_suffix(slot), "original")
     if style != "original":
         from wallet_themes import style_settings
         style_settings(screen, activity.settings, style)
@@ -909,23 +918,11 @@ class CustomiseSettingsActivity(SettingsActivity):
         # under section headings with a preview of the chosen one. See
         # HeroImageSettingsActivity and HERO_SECTIONS.
         hero_setting = {
-            "should_show": lambda row: self.prefs.get_string("wallet_style", "original") == "original",
+            "should_show": lambda row: self.prefs.get_string("wallet_style" + s, "original") == "original",
             "title": "Hero Image", "key": hero_key, "ui": "activity",
             "activity_class": HeroImageSettingsActivity,
             "placeholder": _hero_label(_shown_hero(self.prefs, s)),
             "changed_callback": callbacks.get("hero_image"),
-        }
-        # Optional free-text label rendered below the hero image (e.g.
-        # "Savings", "Spending", "Sock drawer"). Per-slot so each wallet
-        # can carry its own name. Placeholder shows the current value
-        # if any, otherwise "(none)" — same pattern as Balance Denomination
-        # / hero image labels. Live-redraws via the changed_callback
-        # without needing an app restart.
-        hero_name_key = "hero_name" + s
-        hero_name_setting = {
-            "title": "Hero Name", "key": hero_name_key,
-            "placeholder": self.prefs.get_string(hero_name_key) or "(none)",
-            "changed_callback": callbacks.get("hero_name"),
         }
         # Per-slot count of transactions to fetch + render. Range 1..42 via
         # an MPOS slider (`ui: "slider"` + `min`/`max`) — visual + tappable,
@@ -961,23 +958,14 @@ class CustomiseSettingsActivity(SettingsActivity):
             "default_value": "confetti",
             "changed_callback": callbacks.get("payment_animation"),
         }
-        from wallet_themes import options
         self.settings = [
-            {"title": "Wallet style", "key": "wallet_style", "ui": "radiobuttons",
-             "ui_options": options(), "default_value": "original"},
-            {"title": "Theme", "key": "theme_override", "activity_class": True,
+            {"title": "Appearance", "key": "theme_override", "activity_class": True,
              "placeholder": theme_label},
-            {"title": "Savings target (sats)", "key": "savings_target" + s,
-             "note": "Whole sats, digits only. Clear to turn off. Applies to this wallet.",
-             "should_show": lambda row: self.prefs.get_string("wallet_style", "original") != "original"},
-            {"title": "Savings goal name", "key": "savings_name" + s,
-             "should_show": lambda row: self.prefs.get_string("wallet_style", "original") != "original"},
             {"title": "Balance Denomination", "key": denom_key, "ui": "activity",
              "activity_class": DenominationSettingsActivity,
              "placeholder": self.prefs.get_string(denom_key, "sats"),
              "changed_callback": callbacks.get("denomination")},
             hero_setting,
-            hero_name_setting,
             payments_to_show_setting,
             payment_sound_setting,
             payment_animation_setting,
@@ -3212,7 +3200,8 @@ class DisplayWallet(Activity):
     def _apply_wallet_style(self):
         # Keep the existing QR, wallet-type/staleness indicator and handlers.
         # All three stay below the welcome and splash overlays.
-        style = self.prefs.get_string("wallet_style", "original")
+        _, suffix = self._active_slot_and_suffix()
+        style = self.prefs.get_string("wallet_style" + suffix, "original")
         if style == "original" and not self.dashboard:
             return
         from wallet_themes import Dashboard, THEMES
@@ -3222,7 +3211,6 @@ class DisplayWallet(Activity):
         if style in THEMES:
             if not self.receive_qr_data:
                 self.receive_qr.add_flag(lv.obj.FLAG.HIDDEN)
-            _, suffix = self._active_slot_and_suffix()
             view = Dashboard(self, style, suffix)
             self.dashboard = view
             for widget in (self.receive_qr, self.lightning_bolt, self.chain_link):
@@ -3930,7 +3918,7 @@ class DisplayWallet(Activity):
              "_callbacks": _wallet_callbacks},
             {"title": "Customise", "key": "customise", "ui": "activity",
              "activity_class": CustomiseSettingsActivity,
-             "placeholder": "Wallet style, balance, savings goal, sound and animation",
+             "placeholder": "Appearance, balance, sound and animation",
              "_callbacks": {"denomination": self._on_denomination_changed, "hero_image": self._on_hero_image_changed, "hero_name": self._on_hero_name_changed, "payments_to_show": self._on_payments_to_show_changed, "payment_sound": self._on_payment_sound_changed, "payment_animation": self._on_payment_animation_changed}},
             {"title": "Screen Lock", "key": "screen_lock", "activity_class": True,
              "placeholder": _screen_lock_label(self.prefs),
