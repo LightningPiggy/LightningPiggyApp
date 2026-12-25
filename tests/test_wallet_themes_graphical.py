@@ -6,7 +6,7 @@ from displaywallet import DisplayWallet, _activity_text
 from mpos import DisplayMetrics
 from payment import Payment
 from unique_sorted_list import UniqueSortedList
-from wallet_themes import options, target_sats
+from wallet_themes import options, target_sats, _wallet_names, _wallet_swipe
 
 
 class _Prefs:
@@ -93,3 +93,45 @@ class TestWalletThemes(unittest.TestCase):
         for raw in (None, "", "0", "bad", "-12", "1.5", "9" * 20):
             self.assertEqual(target_sats(raw), 0)
         self.assertEqual(target_sats(" 30000 "), 30000)
+
+    def test_wallet_gestures(self):
+        self.assertEqual(_wallet_swipe((100, 84), (40, 88), 320, 24), 1)
+        self.assertEqual(_wallet_swipe((40, 84), (100, 88), 320, 24), -1)
+        for start in ((20, 84), (90, 12), (315, 90), (145, 90), (90, 150)):
+            self.assertEqual(_wallet_swipe(start, (150, 90), 320, 24), 0)
+
+    def test_picker_swipe_and_lock(self):
+        self.display.set_resolution(320, 240)
+        DisplayMetrics.set_resolution(320, 240)
+        app = self.wallet
+        app.prefs.values.update(
+            wallet_style="mobile",
+            nwc_url="demo",
+            hero_name="Savings",
+            wallet_type_2="onchain",
+            hero_name_2="Savings",
+        )
+        app.show_wallet_screen()
+        self.assertIsNone(app.dashboard.picker)
+        app.prefs.values["onchain_xpub_2"] = "demo"
+        app.show_wallet_screen()
+        self.assertEqual(_wallet_names(app.prefs), ["1 · Savings", "2 · Savings"])
+        view = app.dashboard
+        called = []
+        app._on_boot_button_short_press = lambda: called.append("switch")
+        app.balance_label_clicked_cb = lambda e: called.append("tap")
+        view.picker.set_selected(1)
+        view.picker.send_event(lv.EVENT.VALUE_CHANGED, None)
+        self.assertEqual(called, ["switch"])
+        for end in ((70, 81), (120, 80)):
+            view._point = lambda: (120, 80)
+            view._press(None)
+            view._point = lambda: end
+            view._release(None)
+            view._tap(None)
+        self.assertEqual(called, ["switch", "switch", "tap"])
+        app.prefs.values["screen_lock"] = "on"
+        view._choose(1)
+        self.assertEqual(len(called), 3)
+        app.show_wallet_screen()
+        self.assertIsNone(app.dashboard.picker)

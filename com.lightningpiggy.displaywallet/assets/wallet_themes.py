@@ -1,4 +1,4 @@
-"""Wallet styles. Each theme has light and dark colours and one indexed PNG."""
+"""Wallet styles. Each theme has light and dark colours and indexed card backgrounds."""
 
 import lvgl as lv
 from mpos import AppearanceManager, FontManager, NumberFormat, add_focus_border
@@ -20,8 +20,8 @@ THEMES = {
             0xC1294D,
         ),
         (
-            0x201820,
-            0x2E222C,
+            0x000000,
+            0x000000,
             0xFFF4EC,
             0xD7BDC8,
             0x473340,
@@ -49,7 +49,7 @@ THEMES = {
         ),
         (
             0x000000,
-            0x101418,
+            0x000000,
             0xFFF9FF,
             0xB1BEC8,
             0x22272E,
@@ -63,30 +63,30 @@ THEMES = {
     ),
     "mobile": (
         (
-            0xF7F3FF,
+            0xF5F5F5,
             0xFFFFFF,
-            0x211332,
-            0x69587C,
-            0xECE5F6,
-            0xD80070,
-            0x641ADF,
+            0x15171A,
+            0x52616E,
+            0xDDE1E3,
+            0xEC008C,
+            0x7A30F3,
             0xFFFFFF,
             0xFFFFFF,
-            0x007E5A,
-            0xD3254F,
+            0x2E7D32,
+            0xBD3441,
         ),
         (
-            0x110E21,
-            0x211C34,
-            0xFAF5FF,
-            0xC6B8DB,
-            0x362C4C,
-            0xFF69B2,
-            0x45179A,
+            0x000000,
+            0x000000,
+            0xF5F6F7,
+            0xA0ABB8,
+            0x2A2E34,
+            0xFF60B4,
+            0x7A30F3,
             0xFFFFFF,
             0xFFFFFF,
-            0x65EFBA,
-            0xFF95AB,
+            0x66BB6A,
+            0xFF818A,
         ),
     ),
 }
@@ -153,6 +153,28 @@ def _width(text, font):
     return p.x
 
 
+def _wallet_names(prefs):
+    names = []
+    for suffix in ("", "_2"):
+        name = (prefs.get_string("hero_name" + suffix) or "").replace("\n", " ").replace("\r", " ").strip()
+        fallback = "On-chain" if prefs.get_string("wallet_type" + suffix) == "onchain" else "Lightning"
+        names.append(name or fallback)
+    if names[0] == names[1]:
+        return ["1 · " + names[0], "2 · " + names[1]]
+    return names
+
+
+def _wallet_swipe(start, end, width, edge):
+    # The OS owns the left and top edges. Leave the opposite edge free too.
+    x, y = start
+    dx, dy = end[0] - x, end[1] - y
+    if x < edge or x >= width - edge or y < edge:
+        return 0
+    if abs(dx) < max(28, width // 10) or abs(dx) < 2 * abs(dy):
+        return 0
+    return 1 if dx < 0 else -1
+
+
 class Dashboard:
     """One view for all styles. DisplayWallet owns the QR, status and wallet data."""
 
@@ -176,47 +198,77 @@ class Dashboard:
         fine = FontManager.getFont(size=12 if small else 16)
         prefs = app.prefs
         title = prefs.get_string("hero_name" + suffix) or "Lightning Piggy"
-        switch = app._slot_has_credentials(2)
-        title_w = w - head - 3 * p
-        title_label = _label(
-            root, title, 2 * p + 24, 0, title_w - p - 24, head, FontManager.getFont(size=16 if small else 24), text
-        )
-        if switch:
-            title_label.set_text(title + "  " + lv.SYMBOL.DOWN)
-            self._action(title_label, self._switch)
-        gear = _label(
+        self.picker = None
+        self.slot = 1 if suffix else 0
+        self.start = None
+        self.dragged = False
+        title_font = FontManager.getFont(size=16 if small else 24)
+        left = 2 * p + 24
+        limit = w - head - left - 2 * p
+        if app._slot_has_credentials(2) and not app._is_screen_locked():
+            names = _wallet_names(prefs)
+            picker = self.picker = lv.dropdown(root)
+            picker.set_options("\n".join(names))
+            picker.set_selected(self.slot)
+            picker.set_width(min(limit, _width(names[self.slot], title_font) + (28 if small else 44)))
+            picker.set_style_pad_all(4, 0)
+            picker.set_style_border_width(0, 0)
+            picker.set_style_bg_opa(lv.OPA.TRANSP, 0)
+            picker.set_style_text_font(title_font, 0)
+            picker.set_style_text_color(lv.color_hex(text), 0)
+            picker.align(lv.ALIGN.TOP_LEFT, left - 4, (head - title_font.get_line_height() - 8) // 2)
+            menu = picker.get_list()
+            menu.set_style_text_font(body, 0)
+            menu.set_width(min(limit, max(120, max(_width(n, body) for n in names) + 36)))
+            menu.set_style_pad_row(max(12, head // 3), 0)
+            menu.set_style_bg_color(lv.color_hex(panel), 0)
+            menu.set_style_text_color(lv.color_hex(text), 0)
+            for state in (lv.STATE.CHECKED, lv.STATE.PRESSED):
+                menu.set_style_bg_color(lv.color_hex(accent), lv.PART.SELECTED | state)
+                menu.set_style_text_color(lv.color_hex(page), lv.PART.SELECTED | state)
+            picker.add_event_cb(self._pick, lv.EVENT.VALUE_CHANGED, None)
+            picker.add_event_cb(app._on_screen_contact, lv.EVENT.PRESSED, None)
+            add_focus_border(picker)
+        else:
+            _label(root, title, left, 0, limit, head, title_font, text)
+        button_size = min(head - 6, 48)
+        gear = _box(
             root,
-            lv.SYMBOL.SETTINGS,
-            w - p - head,
-            0,
-            head,
-            head,
-            FontManager.getFont(size=22 if small else 28),
-            accent,
-            True,
+            w - p - button_size,
+            (head - button_size) // 2,
+            button_size,
+            button_size,
+            text if AppearanceManager.is_light_mode() else page,
+            button_size,
         )
+        self._icon(gear, "settings", button_size * 2 // 3, 0xFFFFFF)
         self._action(gear, app.settings_button_tap)
         gear.set_ext_click_area(10)
 
         hero = _box(root, p, head, wide, tall, card, r)
         hero.set_style_clip_corner(True, 0)
-        self._action(hero, app.balance_label_clicked_cb)
+        self._action(hero, self._tap)
+        hero.add_flag(lv.obj.FLAG.PRESS_LOCK)
+        hero.add_event_cb(self._press, lv.EVENT.PRESSED, None)
+        hero.add_event_cb(self._release, lv.EVENT.RELEASED, None)
         self.art = art = lv.image(hero)
-        art.set_src(app.ICON_PATH + "res/themes/" + style + ".png")
+        name = style + ("-compact" if small else "")
+        if style != "mobile" and not AppearanceManager.is_light_mode():
+            name += "-dark"
+        art.set_src(app.ICON_PATH + "res/themes/" + name + ".png")
         art.update_layout()
         aw, ah = max(1, art.get_width()), max(1, art.get_height())
-        room = wide * (32 if small else 41) // 100
-        scale = min(room * 256 // aw, tall * 256 // ah)
-        if style == "clock":
-            scale = scale * 3 // 4
-        art.set_scale(max(1, scale))
-        art.set_pos(wide - (room + aw) // 2, (tall - ah) // 2)
-        self.available = wide - room - p - 2
+        art.set_scale_x((wide * 256 + aw - 1) // aw)
+        art.set_scale_y((tall * 256 + ah - 1) // ah)
+        art.center()
+        self.available = wide * (60 if small else 53) // 100
         self.full_width = wide - 2 * p
         self.target = target_sats(prefs.get_string("savings_target" + suffix))
         self.top = tall // 5
         self.height = tall * (47 if self.target else 67) // 100
-        _label(hero, "BALANCE" if w < 300 else "TOTAL BALANCE", p, p // 3, self.available, self.top, fine, ink)
+        _label(
+            hero, "BALANCE" if w < 300 else "TOTAL BALANCE", p, p // 3, self.available, self.top, fine, ink
+        )
         self.number = _label(hero, "", p, 0, self.available, tall, body, digits)
         self.unit = _label(hero, "", p, 0, self.available, tall, body, digits)
         self.fonts = []
@@ -246,6 +298,9 @@ class Dashboard:
 
         receive = _box(root, w - p - side, head, side, tall, panel, r)
         self._action(receive, app.qr_clicked_cb)
+        if page == panel:
+            receive.set_style_border_width(1, 0)
+            receive.set_style_border_color(lv.color_hex(line), 0)
         label_h = fine.get_line_height() + p // 3
         self.receive = _label(receive, "", 0, tall - label_h, side, label_h, fine, accent)
         self.receive.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
@@ -255,14 +310,30 @@ class Dashboard:
         start = head + tall
         caption_h = max(22, h * 9 // 100)
         _label(root, "Recent activity", p, start, w - 2 * p, caption_h, fine, text)
-        self.count = _label(root, "", w // 2, start, w // 2 - p, caption_h, fine, muted, True)
+        icon_size = fine.get_line_height()
+        self.more = self._icon(root, "chevron-down", icon_size, muted)
+        self.more.align(lv.ALIGN.TOP_LEFT, w - p - (48 + icon_size) // 2, start + (caption_h - 48) // 2)
+        self.more.add_flag(lv.obj.FLAG.HIDDEN)
+        self.count = _label(root, "", w // 2, start, w // 2 - p - icon_size - 4, caption_h, fine, muted, True)
         self.row_h = (h - start - caption_h - p // 2) // 3
         self.list_w = w - 2 * p
         self.history = _box(root, p, start + caption_h, self.list_w, 3 * self.row_h, panel, r)
+        if page == panel:
+            self.history.set_style_border_width(1, 0)
+            self.history.set_style_border_color(lv.color_hex(line), 0)
         self.history.add_flag(lv.obj.FLAG.SCROLLABLE)
         self.history.set_scroll_dir(lv.DIR.VER)
         self.history.set_style_bg_color(lv.color_hex(accent), lv.PART.SCROLLBAR)
         self._action(self.history, app.payments_label_clicked)
+
+    def _icon(self, parent, name, size, color):
+        icon = lv.image(parent)
+        icon.set_src(self.app.ICON_PATH + "res/themes/" + name + ".png")
+        icon.set_scale(size * 256 // 48)
+        icon.set_style_image_recolor(lv.color_hex(color), 0)
+        icon.set_style_image_recolor_opa(lv.OPA.COVER, 0)
+        icon.center()
+        return icon
 
     def _action(self, button, callback):
         button.add_flag(lv.obj.FLAG.CLICKABLE)
@@ -271,9 +342,44 @@ class Dashboard:
         button.set_ext_click_area(5)
         add_focus_border(button)
 
-    def _switch(self, event):
-        if not self.app._is_screen_locked():
+    def _choose(self, slot):
+        if self.picker is None or self.app._is_screen_locked():
+            return
+        if slot == self.slot or self.app.prefs.get_string("active_wallet_slot", "1") != str(self.slot + 1):
+            return
+        if self.app._slot_has_credentials(slot + 1):
             self.app._on_boot_button_short_press()
+
+    def _pick(self, event):
+        self._choose(self.picker.get_selected())
+
+    def _point(self):
+        device = lv.indev_active()
+        if device and device.get_type() == lv.INDEV_TYPE.POINTER:
+            point = lv.point_t()
+            device.get_point(point)
+            return point.x, point.y
+        return None
+
+    def _press(self, event):
+        self.start = self._point()
+        self.dragged = False
+
+    def _release(self, event):
+        start, end = self.start, self._point()
+        self.start = None
+        if start is None or end is None:
+            return
+        self.dragged = max(abs(end[i] - start[i]) for i in (0, 1)) >= 10
+        direction = _wallet_swipe(
+            start, end, self.root.get_width(), AppearanceManager.NOTIFICATION_BAR_HEIGHT
+        )
+        if direction:
+            self._choose((self.slot + direction) % 2)
+
+    def _tap(self, event):
+        if not self.dragged:
+            self.app.balance_label_clicked_cb(event)
 
     def balance(self, value, unit, sats):
         # Use the same formatted value as Original. Never truncate a balance.
@@ -325,6 +431,7 @@ class Dashboard:
         self.history.clean()
         self.history.scroll_to_y(0, False)
         self.count.set_text("")
+        self.more.add_flag(lv.obj.FLAG.HIDDEN)
         p, w, h = self.pad, self.list_w, self.row_h
         text, muted, line = self.colors[2:5]
         font = self.app.payments_label_fonts[self.app.payments_label_current_font]
@@ -338,7 +445,9 @@ class Dashboard:
             status.set_long_mode(lv.label.LONG_MODE.WRAP)
             return
         total = min(len(payments), key[2])
-        self.count.set_text(str(total) + ("  " + lv.SYMBOL.DOWN if total > 3 else ""))
+        self.count.set_text(str(total))
+        if total > 3:
+            self.more.remove_flag(lv.obj.FLAG.HIDDEN)
         for i in range(total):
             item = payments.get(i)
             amount = NumberFormat.format_number(int(item.amount_sats))
