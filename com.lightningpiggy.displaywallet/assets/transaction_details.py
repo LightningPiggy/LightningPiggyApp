@@ -10,28 +10,15 @@ def payment_at(app, screen_y):
         return None
     count = min(len(payments), app._payments_to_show())
     coords = lv.area_t()
-    if app.dashboard:
-        history = app.dashboard.history
-        history.get_coords(coords)
-        offset = screen_y - coords.y1 + history.get_scroll_y() - history.get_style_border_width(0)
-        index = offset // app.dashboard.row_h
-        return payments.get(index) if 0 <= index < count else None
-    label = app.payments_label
-    label.get_coords(coords)
+    if not app.dashboard:
+        return None
+    history = app.dashboard.history
+    history.get_coords(coords)
     if not coords.y1 <= screen_y <= coords.y2:
         return None
-    # The original view wraps multi-line memos into a single LVGL label.
-    # Ask LVGL where each payment starts, including wrapped/Unicode text.
-    pos = lv.point_t()
-    start = 0
-    selected = None
-    for i in range(count):
-        label.get_letter_pos(start, pos)
-        if pos.y > screen_y - coords.y1:
-            break
-        selected = payments.get(i)
-        start += len(str(selected)) + 1
-    return selected
+    offset = screen_y - coords.y1 + history.get_scroll_y() - history.get_style_border_width(0)
+    index = offset // app.dashboard.row_h
+    return payments.get(index) if 0 <= index < count else None
 
 
 def timestamp(epoch):
