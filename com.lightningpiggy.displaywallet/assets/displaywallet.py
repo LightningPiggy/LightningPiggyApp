@@ -11,6 +11,7 @@ from payment import Payment, format_sats_as
 import piggy_hero_camera
 import piggy_hero_import
 import wallet_cache
+import wallet_themes
 
 # Import wallet modules at the top so they're available when sys.path is restored
 # This prevents ImportError when switching wallet types after the app has started
@@ -753,6 +754,14 @@ class WalletSettingsActivity(SettingsActivity):
             wallet_type_setting["note"] = _SLOT2_WALLET_TYPE_NOTE
         self.settings = [
             wallet_type_setting,
+            {"title": "Wallet name", "key": "hero_name" + s,
+             "placeholder": "Name shown in the wallet menu"},
+            {"title": "Design", "key": "wallet_style" + s, "ui": "activity",
+             "activity_class": wallet_themes.DesignPicker, "base": DisplayWallet.ICON_PATH,
+             "suffix": s, "placeholder": wallet_themes.design_name(self.prefs, s)},
+            {"title": "Savings target (sats)", "key": "savings_target" + s,
+             "note": "Whole sats, digits only. Clear to turn off."},
+            {"title": "Savings goal name", "key": "savings_name" + s},
             {"title": "LNBits URL", "key": "lnbits_url" + s,
              "placeholder": "https://demo.lnbits.com", "should_show": _should_show_wallet_setting, "_slot": self.slot},
             {"title": "LNBits Read Key", "key": "lnbits_readkey" + s,
@@ -782,8 +791,12 @@ class WalletSettingsActivity(SettingsActivity):
 
     def onResume(self, screen):
         super().onResume(screen)
+        for row in self.settings:
+            if row.get("activity_class") is wallet_themes.DesignPicker:
+                row["value_label"].set_text(wallet_themes.design_name(self.prefs, row["suffix"]))
         self._lock_nwc_ln_address()
         _add_floating_back_button(screen, self.finish)
+        _style_settings(self, screen)
         self._maybe_activate_added_wallet()
 
     def _lock_nwc_ln_address(self):
@@ -828,13 +841,16 @@ class _AppThemeView:
     theme_light_dark to a specific value while preserving the OS primary color,
     without touching OS prefs on disk. Only exposes get_string() because that's
     all AppearanceManager.init() reads."""
-    def __init__(self, theme_light_dark, primary_color):
+    def __init__(self, theme_light_dark, primary_color, os_prefs=None):
+        self._os_prefs = os_prefs
         self._data = {
             "theme_light_dark": theme_light_dark,
             "theme_primary_color": primary_color,
         }
 
     def get_string(self, key, default=None):
+        if key not in self._data and self._os_prefs is not None:
+            return self._os_prefs.get_string(key, default)
         return self._data.get(key, default)
 
 
@@ -849,9 +865,23 @@ def _apply_displaywallet_theme(app_prefs):
     os_prefs = SharedPreferences("com.micropythonos.settings")
     if override in ("light", "dark"):
         primary_color = os_prefs.get_string("theme_primary_color", AppearanceManager.DEFAULT_PRIMARY_COLOR)
-        AppearanceManager.init(_AppThemeView(override, primary_color))
+        AppearanceManager.init(_AppThemeView(override, primary_color, os_prefs))
     else:
         AppearanceManager.init(os_prefs)
+
+
+def _activity_text(app, message, payments=None):
+    """Keep structured items for the row view, including offline cache hits."""
+    app.payments_label.set_text(message)
+    app._displayed_payments = payments
+    if getattr(app, "dashboard", None):
+        app.dashboard.activity(message, payments)
+
+
+def _style_settings(activity, screen):
+    slot = getattr(activity, "slot", activity.prefs.get_string("active_wallet_slot", "1"))
+    from wallet_themes import selected_design, style_settings
+    style_settings(screen, activity.settings, selected_design(activity.prefs, _slot_suffix(slot)))
 
 
 def _customise_row_label(prefs, setting):
@@ -904,34 +934,9 @@ class CustomiseSettingsActivity(SettingsActivity):
             theme_label = theme_display[override]
         else:
             theme_label = "Light" if AppearanceManager.is_light_mode() else "Dark"
-        # Hero image and balance denomination are per-wallet-slot so the user
-        # can keep their savings wallet on "₿" + Penguin while spending wallet
-        # is "sats" + Piggy without one overwriting the other.
         active_slot = self.prefs.get_string("active_wallet_slot", "1")
         s = _slot_suffix(active_slot)
-        hero_key = "hero_image" + s
         denom_key = "balance_denomination" + s
-        # Custom picker (not the stock radio screen) so the characters can sit
-        # under section headings with a preview of the chosen one. See
-        # HeroImageSettingsActivity and HERO_SECTIONS.
-        hero_setting = {
-            "title": "Hero Image", "key": hero_key, "ui": "activity",
-            "activity_class": HeroImageSettingsActivity,
-            "placeholder": _hero_label(_shown_hero(self.prefs, s)),
-            "changed_callback": callbacks.get("hero_image"),
-        }
-        # Optional free-text label rendered below the hero image (e.g.
-        # "Savings", "Spending", "Sock drawer"). Per-slot so each wallet
-        # can carry its own name. Placeholder shows the current value
-        # if any, otherwise "(none)" — same pattern as Balance Denomination
-        # / hero image labels. Live-redraws via the changed_callback
-        # without needing an app restart.
-        hero_name_key = "hero_name" + s
-        hero_name_setting = {
-            "title": "Hero Name", "key": hero_name_key,
-            "placeholder": self.prefs.get_string(hero_name_key) or "(none)",
-            "changed_callback": callbacks.get("hero_name"),
-        }
         # Per-slot count of transactions to fetch + render. Range 1..42 via
         # an MPOS slider (`ui: "slider"` + `min`/`max`) — visual + tappable,
         # no keyboard required. The slider widget enforces the range
@@ -967,14 +972,12 @@ class CustomiseSettingsActivity(SettingsActivity):
             "changed_callback": callbacks.get("payment_animation"),
         }
         self.settings = [
+            {"title": "Appearance", "key": "theme_override", "activity_class": True,
+             "placeholder": theme_label},
             {"title": "Balance Denomination", "key": denom_key, "ui": "activity",
              "activity_class": DenominationSettingsActivity,
              "placeholder": self.prefs.get_string(denom_key, "sats"),
              "changed_callback": callbacks.get("denomination")},
-            hero_setting,
-            hero_name_setting,
-            {"title": "Theme", "key": "theme_override", "activity_class": True,
-             "placeholder": theme_label},
             payments_to_show_setting,
             payment_sound_setting,
             payment_animation_setting,
@@ -1016,6 +1019,7 @@ class CustomiseSettingsActivity(SettingsActivity):
             def _retheme(*args):
                 _apply_displaywallet_theme(prefs)
                 _apply_screen_theme(lv.screen_active())
+                _style_settings(self, lv.screen_active())
             lv.async_call(_retheme, None)
         else:
             super().startSettingActivity(setting)
@@ -1031,6 +1035,7 @@ class CustomiseSettingsActivity(SettingsActivity):
                 setting["placeholder"] = label
         super().onResume(screen)
         _add_floating_back_button(screen, self.finish)
+        _style_settings(self, screen)
 
 
 class MainSettingsActivity(SettingsActivity):
@@ -1047,6 +1052,7 @@ class MainSettingsActivity(SettingsActivity):
                 setting["placeholder"] = label(self.prefs)
         super().onResume(screen)
         _add_floating_back_button(screen, self.finish)
+        _style_settings(self, screen)
 
     def startSettingActivity(self, setting):
         """Override to handle inline-toggle settings (screen lock,
@@ -1747,7 +1753,7 @@ class DisplayWallet(Activity):
     # glyph or substituted box). Cycle now: 10 → 16 → 24 → 28.
     payments_label_current_font = _PAYMENTS_FONT_DEFAULT
     payments_label_fonts = [FontManager.getFont(size=size, emoji=True) for size in _PAYMENTS_FONT_SIZES]
-    _big_balance_fonts = []  # filled in onCreate on xhdpi screens
+    _big_balance_fonts = []
 
     # screens:
     main_screen = None
@@ -1755,6 +1761,9 @@ class DisplayWallet(Activity):
     # widgets
     balance_label = None
     receive_qr = None
+    dashboard = None
+    _wallet_visible = False
+    _displayed_payments = None
     payments_label = None
 
     # welcome screen
@@ -1833,10 +1842,7 @@ class DisplayWallet(Activity):
         except Exception as _e:
             print("displaywallet: lv.lodepng_init() failed: {}".format(_e))
         self.main_screen = lv.obj()
-        # Disable scrolling on the screen itself — overflowing widgets are
-        # supposed to scroll in-place (the payments_container below has its
-        # own vertical scroll). Without this, a growing payments_label
-        # used to drag the whole screen along with it.
+        # Only the dashboard history scrolls.
         self.main_screen.set_scroll_dir(lv.DIR.NONE)
         self.main_screen.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
         # Track the timestamp of the most recent screen contact (any touch
@@ -1854,49 +1860,16 @@ class DisplayWallet(Activity):
         else:
             self.main_screen.set_style_bg_color(lv.color_white(), lv.PART.MAIN)
         self.main_screen.set_style_pad_all(0, lv.PART.MAIN)
-        # This line needs to be drawn first, otherwise it's over the balance label and steals all the clicks!
-        balance_line = lv.line(self.main_screen)
-        self._big_balance_fonts = _load_big_balance_fonts(self.ICON_PATH)
-        _uy = self._balance_line_y()
-        balance_line.set_points([{'x':2,'y':_uy},{'x':DisplayMetrics.pct_of_width(100-self.receive_qr_pct_of_display*1.2),'y':_uy}],2)
-        # Balance is split into two labels: a big number (this label) and a
-        # smaller unit suffix ("sats" / "bits" / "micro-BTC" / etc.) just
-        # to its right. Two reasons:
-        #
-        # 1. Header real-estate. With a single large font for the entire
-        #    "12,345 sats" string, longer numbers (millions of sats, or
-        #    spelled-out denominations like "milli-BTC") would push the
-        #    text into the wallet-type indicator (⚡ / chain-link icon)
-        #    or even into the QR area. Shrinking just the unit suffix
-        #    gives the number itself another ~40 px to grow into.
-        # 2. Visual hierarchy. The balance NUMBER is the headline; the
-        #    unit is metadata. Typographically that's how it should look.
-        #
-        # SIZE_CONTENT in both axes so the label hugs the text exactly. The
-        # opaque occlusion panel (added further below) fills the whole label
-        # box, so the box must not extend past the text — otherwise the panel
-        # would cover the balance underline that sits just below at y=35.
+        # These labels retain the latest formatted values across card changes.
+        # The balance label also owns the count-up animation.
         self.balance_label = lv.label(self.main_screen)
-        self.balance_label.set_text("")
-        self.balance_label.align(lv.ALIGN.TOP_LEFT, 2, 0)
-        self.balance_label.set_style_text_font(_density_font(24), lv.PART.MAIN)
-        self.balance_label.set_size(lv.SIZE_CONTENT, lv.SIZE_CONTENT)
-        self.balance_label.add_flag(lv.obj.FLAG.CLICKABLE)
-        self.balance_label.add_event_cb(self.balance_label_clicked_cb, lv.EVENT.CLICKED, None)
-        add_focus_border(self.balance_label)
-        # Smaller unit suffix. Font 16 vs the number's 24 — half-size-ish.
-        # Both labels hug their text (SIZE_CONTENT) and the unit is bottom-
-        # aligned to the number via OUT_RIGHT_BOTTOM (dy=0) so their baselines
-        # share a bottom edge. Hugging the text keeps each one's occlusion
-        # panel above the balance underline at y=35 instead of covering it.
         self.balance_unit_label = lv.label(self.main_screen)
-        self.balance_unit_label.set_text("")
-        self.balance_unit_label.set_style_text_font(_density_font(16), lv.PART.MAIN)
-        self.balance_unit_label.set_height(lv.SIZE_CONTENT)
-        self.balance_unit_label.align_to(self.balance_label, lv.ALIGN.OUT_RIGHT_BOTTOM, -2, 0)
-        self.balance_unit_label.add_flag(lv.obj.FLAG.CLICKABLE)
-        self.balance_unit_label.add_event_cb(self.balance_label_clicked_cb, lv.EVENT.CLICKED, None)
-        add_focus_border(self.balance_unit_label)
+        self.payments_label = lv.label(self.main_screen)
+        for label in (self.balance_label, self.balance_unit_label, self.payments_label):
+            label.add_flag(lv.obj.FLAG.HIDDEN)
+            label.set_text("")
+        _activity_text(self, "")
+        self.payments_label_current_font = _payments_font_index(self.prefs)
         self.receive_qr = lv.qrcode(self.main_screen)
         self.receive_qr.set_size(DisplayMetrics.pct_of_width(self.receive_qr_pct_of_display)) # bigger QR results in simpler code (less error correction?)
         dark, light = self._qr_colors()
@@ -1945,12 +1918,7 @@ class DisplayWallet(Activity):
         # Hidden easter egg: tapping the wallet-type indicator three times in
         # quick succession launches the Lightning Piggy Jump mini-game. The
         # glyph is small (~15×29 px) so `set_ext_click_area` enlarges the
-        # touch target into the empty gap below/left of it. NOTE: the balance
-        # labels are moved to the foreground below so a long balance string
-        # (millions of sats, ₿/milli-BTC denominations) renders OVER the logo
-        # instead of behind it. In that overlap a tap lands on the balance
-        # label, but the indicator's uncovered glyph plus its extended click
-        # area still reach the egg, and short balances don't overlap at all.
+        # touch target around the icon.
         self.lightning_bolt.add_flag(lv.obj.FLAG.CLICKABLE)
         self.lightning_bolt.set_ext_click_area(self.EGG_EXT_CLICK)
         self.lightning_bolt.add_event_cb(self._egg_tap, lv.EVENT.CLICKED, None)
@@ -1962,211 +1930,9 @@ class DisplayWallet(Activity):
         self.chain_link.add_flag(lv.obj.FLAG.CLICKABLE)
         self.chain_link.set_ext_click_area(self.EGG_EXT_CLICK)
         self.chain_link.add_event_cb(self._egg_tap, lv.EVENT.CLICKED, None)
-        add_focus_border(self.lightning_bolt)
-        # The balance number is the headline and must stay readable: bring the
-        # balance + unit labels to the front so a long value renders in front
-        # of the ⚡/chain-link wallet-type indicator instead of disappearing
-        # behind it. (Both indicators were created after these labels, which
-        # had put them on top; move_foreground() overrides that draw order.)
-        self.balance_label.move_foreground()
-        self.balance_unit_label.move_foreground()
-        # Where a long balance overlaps the ⚡/chain-link logo, give the
-        # balance + unit labels an opaque panel the same colour as the home
-        # screen, with a little horizontal padding. The logo no longer shows
-        # through the gaps between glyphs — the text sits on a clean plate
-        # that hides the logo behind it — and the panel is invisible
-        # elsewhere because it matches the screen background. The colour is
-        # refreshed on theme toggle in _apply_qr_theme.
-        plate = self._balance_plate_color()
-        for _bal in (self.balance_label, self.balance_unit_label):
-            _bal.set_style_bg_opa(lv.OPA.COVER, lv.PART.MAIN)
-            _bal.set_style_bg_color(plate, lv.PART.MAIN)
-            _bal.set_style_pad_left(1, lv.PART.MAIN)
-            _bal.set_style_pad_right(1, lv.PART.MAIN)
-            # No vertical padding: the panel must hug the text top-to-bottom
-            # so it never reaches down into the balance underline at y=35.
-            _bal.set_style_pad_top(0, lv.PART.MAIN)
-            _bal.set_style_pad_bottom(0, lv.PART.MAIN)
-            _bal.set_style_radius(8, lv.PART.MAIN)
-        # The labels now hug their text so the panel clears the underline, but
-        # tapping the balance (cycles denomination) wants a generous target.
-        # Extend only the CLICK area — this doesn't affect drawing/the panel —
-        # to restore the previous ~45 px tall touch zone.
-        self.balance_label.set_ext_click_area(8)        # ~29 px text -> ~45 px
-        self.balance_unit_label.set_ext_click_area(13)  # ~19 px text -> ~45 px
-        # Payments live inside a fixed-height container that scrolls
-        # vertically when the text overflows. Without this wrapper, a
-        # long zap comment or many on-chain tx lines would push the
-        # payments_label past the bottom of the screen and the whole
-        # main_screen would gain a scrollbar — disorienting because
-        # the balance + QR + hero would all scroll along with the
-        # transactions list. With the wrapper, ONLY the transactions
-        # area scrolls and the rest of the screen stays put.
-        # Width is slightly narrower than 100% - QR (the *1.1) to leave
-        # room for the wallet-type indicator icon that sits just left of
-        # the QR; without that nudge the indicator would visually crowd
-        # the right edge of long transaction lines.
-        payments_container_width = DisplayMetrics.pct_of_width(100-self.receive_qr_pct_of_display*1.1)
-        payments_container_height = DisplayMetrics.height() - 50 - (_uy - _balance_underline_y(_screen_density_factor()))
-        self.payments_container = lv.obj(self.main_screen)
-        self.payments_container.align_to(balance_line, lv.ALIGN.OUT_BOTTOM_LEFT, 2, 10)
-        self.payments_container.set_size(payments_container_width, payments_container_height)
-        self.payments_container.set_style_border_width(0, lv.PART.MAIN)
-        self.payments_container.set_style_pad_all(0, lv.PART.MAIN)
-        self.payments_container.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
-        # Vertical scroll only — horizontal would clash with the wrap.
-        # SCROLLBAR_MODE.OFF hides the bar entirely (the container is still
-        # scrollable via touch drag) so the few pixels the AUTO scrollbar
-        # used to reserve on the right edge are reclaimed for transaction
-        # text. The bar would also have been visually distracting on a
-        # 320×240 display.
-        self.payments_container.set_scroll_dir(lv.DIR.VER)
-        self.payments_container.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
-        # Tap-to-cycle-font must work anywhere in the transactions area, not
-        # just on the text glyphs. The payments_label sizes to its content
-        # (set_width 100% but content-height), so with few transactions and
-        # the smallest font it's a tiny strip — taps below it would miss.
-        # Making the fixed-height CONTAINER clickable (and routing its CLICKED
-        # to the same handler) means the whole ~190 px region responds. A
-        # scroll drag still scrolls (LVGL only fires CLICKED on a clean
-        # press+release), so the two gestures don't conflict. This is what
-        # made tapping the on-chain wallet's short list fail at the smallest
-        # font while the longer Lightning list still worked.
-        self.payments_container.add_flag(lv.obj.FLAG.CLICKABLE)
-        self.payments_container.add_event_cb(self.payments_label_clicked, lv.EVENT.CLICKED, None)
-        add_focus_border(self.payments_container)
-        self.payments_label = lv.label(self.payments_container)
-        self.payments_label.set_text("")
-        # Label width follows its container (the 1.1× narrowing now
-        # lives on the container; the label fills it).
-        self.payments_label.set_width(lv.pct(100))
-        self.payments_label_current_font = _payments_font_index(self.prefs)
-        self.update_payments_label_font()
-        # Force word-wrap as a belt-and-braces against any line that does
-        # exceed the label width (long zap comments, long Bitcoin tx labels
-        # in future).
-        self.payments_label.set_long_mode(lv.label.LONG_MODE.WRAP)
-        self.payments_label.add_flag(lv.obj.FLAG.CLICKABLE)
-        self.payments_label.add_event_cb(self.payments_label_clicked,lv.EVENT.CLICKED,None)
-        add_focus_border(self.payments_label)
-        # Hero image below QR code
-        # Hero image area — container is always clickable, image inside may be hidden
-        self.hero_container = lv.obj(self.main_screen)
-        self.hero_container.set_size(80, 100)
-        self.hero_container.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
-        self.hero_container.set_style_border_width(0, lv.PART.MAIN)
-        self.hero_container.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
-        self.hero_container.add_flag(lv.obj.FLAG.CLICKABLE)
-        self.hero_container.add_event_cb(self.hero_image_clicked_cb, lv.EVENT.CLICKED, None)
-        add_focus_border(self.hero_container)
-        self.hero_image = lv.image(self.hero_container)
-        self.hero_image.center()
-        self._update_hero_image()
-
-        # Stale indicator — a small dot that appears beneath the mascot
-        # when the wallet has been failing to refresh. Colour tiers the
-        # severity: orange after STALE_WARN_THRESHOLD_S, red after
-        # STALE_ERROR_THRESHOLD_S. Purely a visual cue that the
-        # balance/payments currently showing may be out of date. Hidden
-        # by default; toggled by _set_stale_indicator. Positioned relative
-        # to the hero container in _update_hero_image so it follows the
-        # mascot if the hero image is changed.
-        # Parent the dot on main_screen. Earlier versions of this widget
-        # were positioned on the mascot and needed lv.layer_top() to draw
-        # over the hero image — but the current position (end of the
-        # balance underline) is in a clear area, so parent-level z-order
-        # suffices. Using main_screen also means the dot is automatically
-        # hidden when another Activity (Settings, FullscreenQR) covers this
-        # screen; lv.layer_top() is a global overlay that would leak the
-        # dot onto those screens.
-        self.stale_indicator_dot = lv.obj(self.main_screen)
-        # 8-pixel diameter circle. lv.obj has non-zero default padding that
-        # eats into the drawn area, so explicitly zero it out — without
-        # `set_style_pad_all(0)` a 10x10 widget renders as a ~2-pixel sliver.
-        self.stale_indicator_dot.set_size(8, 8)
-        self.stale_indicator_dot.set_style_pad_all(0, lv.PART.MAIN)
-        self.stale_indicator_dot.set_style_border_width(0, lv.PART.MAIN)
-        # Explicit default colour so the widget isn't relying on a theme-
-        # inherited bg (which can be transparent or match the screen bg and
-        # render invisibly). `_set_stale_indicator` overrides this for the
-        # warn/error tiers; this value is what would render if we ever un-
-        # hid without setting a colour first.
-        self.stale_indicator_dot.set_style_bg_color(lv.color_hex(0xDD2222), lv.PART.MAIN)
-        self.stale_indicator_dot.set_style_bg_opa(lv.OPA.COVER, lv.PART.MAIN)
-        self.stale_indicator_dot.set_style_radius(lv.RADIUS_CIRCLE, lv.PART.MAIN)
-        self.stale_indicator_dot.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
-        # Float the dot so it renders over whatever happens to be below it
-        # in the stack (the mascot image, in particular). Without FLOATING
-        # the dot's screen position can end up occluded by the hero image
-        # or clipped by the screen edge on some displays.
-        self.stale_indicator_dot.add_flag(lv.obj.FLAG.FLOATING)
-        self.stale_indicator_dot.add_flag(lv.obj.FLAG.HIDDEN)
-        # Dot position is a fixed offset (end of the balance underline),
-        # not dependent on runtime layout — safe to compute and apply
-        # immediately.
-        self._reposition_stale_indicator()
-
-        # User-set free-text label placed below the hero image, horizontally
-        # centred on the hero's centre column. Lets the user name each
-        # wallet ("Savings", "Spending"…) so the same hardware piece can
-        # sit on a shelf alongside another and be told apart. Per-slot
-        # pref `hero_name<suffix>`; empty → label hidden.
-        #
-        # Geometry: `_layout_hero_name` sizes and places the label once the
-        # settings cog exists: centred under the hero, slid left so it
-        # never runs under the gear glyph, a font step smaller if the name
-        # is too wide, and "..." only if it still doesn't fit (see
-        # `_hero_name_layout`).
-        # Text aligned CENTER inside the widget so the visible content
-        # sits centred under the hero.
-        self.hero_name_label = lv.label(self.main_screen)
-        self.hero_name_label.set_style_text_font(_density_font(12), lv.PART.MAIN)
-        # CLIP enforces a hard pixel boundary so nothing escapes the widget
-        # bounds. Width, font and long mode here are placeholders until
-        # `_layout_hero_name` runs.
-        self.hero_name_label.set_long_mode(lv.label.LONG_MODE.CLIP)
-        self.hero_name_label.set_width(84)
-        self.hero_name_label.set_style_text_align(lv.TEXT_ALIGN.CENTER, lv.PART.MAIN)
-        self.hero_name_label.set_style_text_color(self._icon_color(), lv.PART.MAIN)
-        # Initial placement, centred just below the hero;
-        # `_layout_hero_name` sets the final position.
-        self.hero_name_label.align_to(self.hero_container, lv.ALIGN.OUT_BOTTOM_MID, 0, 5)
-        self.hero_name_label.set_text("")
-        self._update_hero_name()
-
-        settings_button = lv.button(self.main_screen)
-        settings_button.set_size(DisplayMetrics.pct_of_height(17), DisplayMetrics.pct_of_height(17))
-        settings_button.align(lv.ALIGN.BOTTOM_RIGHT, 0, 0)
-        settings_button.add_flag(lv.obj.FLAG.CLICKABLE)
-        settings_button.set_style_bg_opa(lv.OPA.TRANSP, lv.PART.MAIN)
-        settings_button.set_style_shadow_opa(lv.OPA.TRANSP, lv.PART.MAIN)
-        settings_button.set_style_border_width(0, lv.PART.MAIN)
-        settings_button.add_event_cb(self.settings_button_tap,lv.EVENT.CLICKED,None)
-        self.settings_icon = lv.label(settings_button)
-        self.settings_icon.set_text(lv.SYMBOL.SETTINGS)
-        self.settings_icon.set_style_text_font(_density_font(18), lv.PART.MAIN)
-        self.settings_icon.set_style_text_color(self._icon_color(), lv.PART.MAIN)
-        # Nudge the gear glyph 4 px right + 4 px down inside its 40×40
-        # widget (vs `.center()`), freeing a sliver of breathing room on
-        # the left edge for the hero_name label without making the gear
-        # itself look uncomfortably close to the screen corner. Widget
-        # bounds (and therefore the tap target) are unchanged.
-        self.settings_icon.align(lv.ALIGN.CENTER, 4, 4)
-        self._layout_hero_name()
-
-        # Track wallet-mode widgets so they can be hidden/shown as a group
-        self.wallet_container_widgets = [balance_line, self.balance_label, self.balance_unit_label, self.receive_qr, self.lightning_bolt, self.chain_link, self.payments_container, self.hero_container, self.hero_name_label, settings_button]
-        # Install the screen-contact tracker on every interactive widget.
-        # LVGL 9 doesn't bubble events to ancestors by default, so a single
-        # listener on main_screen would miss touches that originate on
-        # child widgets (the empirical observation: monitor showed
-        # "no contact recorded" even after the user scrolled the payments
-        # container twice). Registering on each widget directly is robust
-        # against the lack of EVENT_BUBBLE.
-        for _w in (self.main_screen, balance_line, self.balance_label, self.balance_unit_label,
-                   self.receive_qr, self.lightning_bolt, self.chain_link,
-                   self.payments_container, self.payments_label,
-                   self.hero_container, self.hero_image, settings_button):
+        add_focus_border(self.chain_link)
+        self.wallet_container_widgets = [self.receive_qr, self.lightning_bolt, self.chain_link]
+        for _w in (self.main_screen, self.receive_qr, self.lightning_bolt, self.chain_link):
             try:
                 _w.add_event_cb(self._on_screen_contact, lv.EVENT.PRESSED, None)
             except Exception as _e:
@@ -2342,7 +2108,7 @@ class DisplayWallet(Activity):
                 lv.anim_delete(self.balance_label, None)
                 self.balance_label.set_text(lv.SYMBOL.REFRESH)
                 self.balance_unit_label.set_text("")
-                self.payments_label.set_text("")
+                _activity_text(self, "")
                 # Hide the QR widget until the new wallet emits a static
                 # receive code. redraw_static_receive_code_cb un-hides it
                 # when it has fresh data to draw. show_wallet_screen()
@@ -2360,6 +2126,8 @@ class DisplayWallet(Activity):
         # a theme override is active, the onCreate bg colour is wrong; this
         # corrects it before the splash even runs.
         self._apply_qr_theme()
+        if self._wallet_visible:
+            self._apply_wallet_style()
         cm = ConnectivityManager.get()
         cm.register_callback(self.network_changed)
         if not self.splash_shown:
@@ -2369,8 +2137,6 @@ class DisplayWallet(Activity):
             lv.timer_create(self._splash_done, 2000, None).set_repeat_count(1)
         else:
             # Returning from settings or other activity
-            self._update_hero_image()
-            self._update_hero_name()
             if config_changed_old_wallet is not None:
                 # Starting the new wallet synchronously now would race against
                 # the old wallet's async socket teardown — on ESP32 that
@@ -2385,7 +2151,7 @@ class DisplayWallet(Activity):
                 if hasattr(self, '_last_balance'):
                     self.display_balance(self._last_balance)
                 if self.wallet.payment_list and len(self.wallet.payment_list) > 0:
-                    self.payments_label.set_text(str(self.wallet.payment_list))
+                    _activity_text(self, str(self.wallet.payment_list), self.wallet.payment_list)
             else:
                 # Wallet not running — reconnect
                 self.network_changed(cm.is_online())
@@ -2691,15 +2457,13 @@ class DisplayWallet(Activity):
         # doesn't keep ticking display_balance during the swap.
         lv.anim_delete(self.balance_label, None)
         self.balance_label.set_text(lv.SYMBOL.REFRESH)
-        self.payments_label.set_text("")
+        self.balance_unit_label.set_text("")
+        _activity_text(self, "")
         # Hide the previous wallet's QR until the new slot's static_receive_code
         # is loaded (from cache or fresh fetch).
         self.receive_qr.add_flag(lv.obj.FLAG.HIDDEN)
-        # New slot might have a different hero image / wallet type icon /
-        # hero name — repaint all three. The wallet-type indicator is
-        # repainted via went_online's _update_wallet_type_indicator call.
-        self._update_hero_image()
-        self._update_hero_name()
+        if self._wallet_visible:
+            self._apply_wallet_style()
         cm = ConnectivityManager.get()
         self.network_changed(cm.is_online())
 
@@ -2732,12 +2496,14 @@ class DisplayWallet(Activity):
             self.display_balance(cached["balance"])
             painted_anything = True
         if cached["payments"] is not None:
-            self.payments_label.set_text(str(cached["payments"]))
+            _activity_text(self, str(cached["payments"]), cached["payments"])
             painted_anything = True
         if cached["static_receive_code"] is not None:
             self.receive_qr_data = cached["static_receive_code"]
             self.receive_qr.update(self.receive_qr_data, len(self.receive_qr_data))
             self.receive_qr.remove_flag(lv.obj.FLAG.HIDDEN)
+            if self.dashboard:
+                self.dashboard.show_receive(True)
             painted_anything = True
         if painted_anything:
             print("Cache: painted slot '{}' from disk".format(slot_key))
@@ -2890,7 +2656,7 @@ class DisplayWallet(Activity):
         the list back to the top so the most recent transactions are the
         ones a passer-by sees. No-op if already at top, no-op if the
         screen has never been touched (fresh boot, nothing to revert)."""
-        if not hasattr(self, 'payments_container'):
+        if not getattr(self, 'dashboard', None):
             return
         last = getattr(self, '_last_screen_contact_ms', None)
         if last is None:
@@ -2901,13 +2667,14 @@ class DisplayWallet(Activity):
             return
         if elapsed < self.AUTO_SCROLL_PAYMENTS_INACTIVITY_MS:
             return
-        if self.payments_container.get_scroll_y() == 0:
+        history = self.dashboard.history
+        if history.get_scroll_y() == 0:
             return
         print("DisplayWallet: auto-scrolling payments back to top after {}s inactivity".format(elapsed // 1000))
         # `True` = animated, so the user (if they happen to glance back)
         # sees the slide rather than a hard snap. Matches the cue we use
         # in redraw_payments_cb on new transactions.
-        self.payments_container.scroll_to_y(0, True)
+        history.scroll_to_y(0, True)
 
     def _stale_timer_tick(self, timer):
         self._refresh_stale_indicator()
@@ -3006,7 +2773,9 @@ class DisplayWallet(Activity):
         if not painted_from_cache and not (hasattr(self, '_last_balance') and self._last_balance):
             self.balance_label.set_text(lv.SYMBOL.REFRESH)
             self.balance_unit_label.set_text("")
-            self.payments_label.set_text(f"\nConnecting to {wallet_type} backend.\n\nIf this takes too long, it might be down or something's wrong with the settings.")
+            if self.dashboard:
+                self.dashboard.balance(lv.SYMBOL.REFRESH, "", None)
+            _activity_text(self, f"\nConnecting to {wallet_type} backend.\n\nIf this takes too long, it might be down or something's wrong with the settings.")
         # by now, self.wallet can be assumed
         self.wallet.start(self.balance_updated_cb, self.redraw_payments_cb, self.redraw_static_receive_code_cb, self.error_cb)
         # Hook the per-poll success signal so the stale indicator resets
@@ -3124,10 +2893,13 @@ class DisplayWallet(Activity):
             self._paint_from_cache(wallet_type, slot)
         # Don't overwrite cached data with offline message
         if not (hasattr(self, '_last_balance') and self._last_balance):
-            self.payments_label.set_text(f"WiFi is not connected, can't talk to wallet...")
+            _activity_text(self, f"WiFi is not connected, can't talk to wallet...")
 
     def show_welcome_screen(self):
         """Hide wallet widgets, show welcome container."""
+        self._wallet_visible = False
+        if getattr(self, "dashboard", None):
+            self.dashboard.root.add_flag(lv.obj.FLAG.HIDDEN)
         for w in self.wallet_container_widgets:
             w.add_flag(lv.obj.FLAG.HIDDEN)
         # Hide the stale-indicator dot too — it lives outside
@@ -3141,6 +2913,7 @@ class DisplayWallet(Activity):
 
     def show_wallet_screen(self):
         """Hide welcome container, show wallet widgets."""
+        self._wallet_visible = True
         self.welcome_container.add_flag(lv.obj.FLAG.HIDDEN)
         for w in self.wallet_container_widgets:
             # Leave the receive-QR hidden if we don't yet have data for it —
@@ -3160,6 +2933,34 @@ class DisplayWallet(Activity):
         # Re-apply mutually-exclusive indicator visibility AFTER the blanket
         # un-hide above (otherwise both would briefly appear together).
         self._update_wallet_type_indicator()
+        self._apply_wallet_style()
+
+    def _apply_wallet_style(self):
+        # Keep the QR and both wallet-type indicators above the card.
+        # All three stay below the welcome and splash overlays.
+        _, suffix = self._active_slot_and_suffix()
+        from wallet_themes import Dashboard, selected_design
+        style = selected_design(self.prefs, suffix)
+        if getattr(self, "dashboard", None):
+            self.dashboard.root.delete()
+            self.dashboard = None
+        if not self.receive_qr_data:
+            self.receive_qr.add_flag(lv.obj.FLAG.HIDDEN)
+        view = Dashboard(self, style, suffix)
+        self.dashboard = view
+        for widget in (self.receive_qr, self.lightning_bolt, self.chain_link):
+            widget.move_to_index(self.welcome_container.get_index() - 1)
+        self.receive_qr.set_size(view.qr_size)
+        self.receive_qr.align(lv.ALIGN.TOP_LEFT, *view.qr_pos)
+        for widget in (self.lightning_bolt, self.chain_link):
+            widget.update_layout()
+            x, y = view.marker_pos
+            widget.align(lv.ALIGN.TOP_LEFT, x, y - widget.get_height()//2)
+        view.balance(self.balance_label.get_text(), self.balance_unit_label.get_text(),
+                     getattr(self, "_last_balance", None))
+        view.activity(self.payments_label.get_text(), self._displayed_payments)
+        view.show_receive(bool(self.receive_qr_data))
+        self._apply_qr_theme()
 
     def _update_wallet_type_indicator(self):
         """Show exactly one wallet-type icon next to the QR area, based on
@@ -3262,7 +3063,6 @@ class DisplayWallet(Activity):
             self.hero_image.remove_flag(lv.obj.FLAG.HIDDEN)
         else:
             self.hero_image.add_flag(lv.obj.FLAG.HIDDEN)
-        self._layout_hero_name()
         # Re-anchor the stale-indicator dot on the (new) mascot position.
         # Go through _reposition_stale_indicator so the layout-flush +
         # coord read logic is shared between onCreate and hero-image swaps.
@@ -3351,68 +3151,6 @@ class DisplayWallet(Activity):
         # (for "random" that is one of the two, like a real payment would).
         self._play_payment_sound(new_value)
 
-    def _on_hero_image_changed(self, new_value):
-        """Called when hero image setting changes."""
-        self._update_hero_image()
-
-    def _update_hero_name(self):
-        """Read the active slot's `hero_name<suffix>` pref and update the
-        label below the hero image. Empty pref → label hidden. Per-slot,
-        so switching wallets refreshes the label to the new slot's value.
-        Safe to call before the widget exists (no-op via hasattr guard) —
-        the slot-switch path runs before onCreate finishes wiring widgets
-        on the very first paint.
-
-        The full name is set on the label (no character limit);
-        `_layout_hero_name` fits it under the hero, ending it with "..."
-        only if it is too wide even in the smaller font."""
-        if not hasattr(self, 'hero_name_label'):
-            return
-        _, s = self._active_slot_and_suffix()
-        name = self.prefs.get_string("hero_name" + s) or ""
-        self._hero_name_text = name
-        self.hero_name_label.set_text(name)
-        if name:
-            self.hero_name_label.remove_flag(lv.obj.FLAG.HIDDEN)
-        else:
-            self.hero_name_label.add_flag(lv.obj.FLAG.HIDDEN)
-        self._layout_hero_name()
-
-    def _layout_hero_name(self):
-        """Fit the hero name label under the hero, between the payments
-        list and the settings gear (see `_hero_name_layout`). A no-op until onCreate has created
-        the gear, and for an empty name. Measures the stored name, not
-        `get_text()`, because LVGL's DOTS mode rewrites the label's text."""
-        if not hasattr(self, 'settings_icon') or not hasattr(self, 'hero_name_label'):
-            return
-        name = getattr(self, '_hero_name_text', "")
-        if not name:
-            return
-        self.main_screen.update_layout()
-        hero, qr, payments, gear = lv.area_t(), lv.area_t(), lv.area_t(), lv.area_t()
-        self.hero_container.get_coords(hero)
-        self.receive_qr.get_coords(qr)
-        self.payments_container.get_coords(payments)
-        self.settings_icon.get_coords(gear)
-        fonts = [_density_font(b) for b in _HERO_NAME_FONT_BASES]
-        sizes = [_text_size(name, f) for f in fonts]
-        index, x1, y1, width, dots = _hero_name_layout(
-            [w for w, _ in sizes], [h for _, h in sizes],
-            hero.x1, hero.x2, hero.y2,
-            max(qr.x1, payments.x2 + 1), (gear.x1, gear.y1, gear.y2),
-            DisplayMetrics.width(), DisplayMetrics.height())
-        label = self.hero_name_label
-        label.set_style_text_font(fonts[index], lv.PART.MAIN)
-        label.set_long_mode(lv.label.LONG_MODE.DOTS if dots else lv.label.LONG_MODE.CLIP)
-        label.set_size(width, sizes[index][1])  # one line, so DOTS can't wrap
-        label.align_to(self.hero_container, lv.ALIGN.OUT_BOTTOM_LEFT, x1 - hero.x1, y1 - (hero.y2 + 1))
-
-    def _on_hero_name_changed(self, new_value):
-        """Called when the user saves the Hero Name setting. Refreshes
-        the on-screen label immediately so the new name shows without
-        requiring an app restart."""
-        self._update_hero_name()
-
     PAYMENTS_TO_SHOW_MIN = 1
     PAYMENTS_TO_SHOW_MAX = 42  # keep below UniqueSortedList.MAX_ITEMS (50)
     PAYMENTS_TO_SHOW_DEFAULT = 21
@@ -3484,7 +3222,7 @@ class DisplayWallet(Activity):
             # or empty (e.g. wallet hasn't completed first fetch yet).
             pl = getattr(self.wallet, "payment_list", None)
             if pl and len(pl) > 0 and hasattr(pl, "head_str"):
-                self.payments_label.set_text(pl.head_str(n))
+                _activity_text(self, pl.head_str(n), pl)
 
     def _on_static_receive_code_changed(self, new_value):
         """Called when the user edits any "Optional ... Address" override
@@ -3536,15 +3274,7 @@ class DisplayWallet(Activity):
 
     def _qr_colors(self):
         """Return (dark_color, light_color) tuple based on current theme."""
-        if not AppearanceManager.is_light_mode():
-            return (lv.color_white(), lv.color_black())
         return (lv.color_black(), lv.color_white())
-
-    def _balance_plate_color(self):
-        """Background colour for the balance-text occlusion panel — matches
-        the home screen so the panel is invisible except where it covers the
-        wallet-type logo behind a long balance string."""
-        return lv.color_white() if AppearanceManager.is_light_mode() else lv.color_black()
 
     def _apply_qr_theme(self):
         """Reapply theme-dependent styles (screen bg, QR colors, icon tints)."""
@@ -3556,24 +3286,12 @@ class DisplayWallet(Activity):
             self.main_screen.set_style_bg_color(lv.color_black(), lv.PART.MAIN)
         # Keep the balance-text occlusion panel matching the (possibly just
         # toggled) screen background.
-        plate = self._balance_plate_color()
-        self.balance_label.set_style_bg_color(plate, lv.PART.MAIN)
-        self.balance_unit_label.set_style_bg_color(plate, lv.PART.MAIN)
         dark, light = self._qr_colors()
         self.receive_qr.set_dark_color(dark)
         self.receive_qr.set_light_color(light)
         self.receive_qr.set_style_border_color(light, lv.PART.MAIN)
         if self.receive_qr_data:
             self.receive_qr.update(self.receive_qr_data, len(self.receive_qr_data))
-        # Settings-cog icon colour tracks the theme (white in dark mode, black in light).
-        if hasattr(self, 'settings_icon'):
-            self.settings_icon.set_style_text_color(self._icon_color(), lv.PART.MAIN)
-        # Hero name label colour tracks the theme for the same reason —
-        # otherwise a theme flip leaves it the previous colour and either
-        # vanishes (e.g. white text on light bg) or stays high-contrast
-        # against the wrong backdrop.
-        if hasattr(self, 'hero_name_label'):
-            self.hero_name_label.set_style_text_color(self._icon_color(), lv.PART.MAIN)
         # Splash + welcome containers are opaque overlays; keep their bg in sync
         # with the screen so a theme flip while either is visible doesn't leave
         # a stale dark-grey rectangle behind.
@@ -3593,6 +3311,8 @@ class DisplayWallet(Activity):
             return
         self.payments_label_current_font = (self.payments_label_current_font + 1) % len(self.payments_label_fonts)
         self.update_payments_label_font()
+        if getattr(self, "dashboard", None):
+            self.dashboard.activity(self.payments_label.get_text(), self._displayed_payments)
         editor = self.prefs.edit()
         editor.put_string(_PAYMENTS_FONT_PREF, str(_PAYMENTS_FONT_SIZES[self.payments_label_current_font]))
         editor.commit()
@@ -3679,6 +3399,8 @@ class DisplayWallet(Activity):
          # label's content-fitted width changes with each new value \u2014 the
          # unit needs to follow.
          self.balance_unit_label.align_to(self.balance_label, lv.ALIGN.OUT_RIGHT_BOTTOM, -2, unit_dy)
+         if getattr(self, "dashboard", None):
+             self.dashboard.balance(number_text, unit_text, self._last_balance)
 
     def balance_updated_cb(self, sats_added=0):
         print(f"balance_updated_cb(sats_added={sats_added})")
@@ -3711,11 +3433,11 @@ class DisplayWallet(Activity):
                 # its first fetch, so we rely on the fetch_payments triggered
                 # inside handle_new_balance to repaint.
                 if not (hasattr(self, '_last_balance') and self._last_balance):
-                    self.payments_label.set_text("Connected.\nNo payments yet.")
+                    _activity_text(self, "Connected.\nNo payments yet.")
             else:
-                self.payments_label.set_text(str(self.wallet.payment_list))
+                _activity_text(self, str(self.wallet.payment_list), self.wallet.payment_list)
         else:
-            self.payments_label.set_text("Connected.")
+            _activity_text(self, "Connected.")
 
         # Paint the final balance synchronously before handing off to the
         # animator. Two edge cases were leaving the screen blank until the
@@ -3755,13 +3477,13 @@ class DisplayWallet(Activity):
         # Called from the wallet's polling task. MicroPython asyncio is
         # single-threaded and cooperative, so this runs on the same event
         # loop as LVGL — direct widget writes are safe between awaits.
-        self.payments_label.set_text(str(self.wallet.payment_list))
+        _activity_text(self, str(self.wallet.payment_list), self.wallet.payment_list)
         # Scroll the transactions area back to the top so any new tx is
         # immediately visible — even if the user had previously scrolled
         # down to inspect older entries. `True` = animated; gives a brief
         # slide-up cue that the list changed. No-op when already at top.
-        if hasattr(self, 'payments_container'):
-            self.payments_container.scroll_to_y(0, True)
+        if getattr(self, "dashboard", None):
+            self.dashboard.history.scroll_to_y(0, True)
         # Successful payments refresh — bump last-success timestamp.
         self._note_successful_update()
 
@@ -3804,6 +3526,8 @@ class DisplayWallet(Activity):
         # Un-hide the QR widget (it's hidden during wallet-switch resets in
         # onResume so the previous wallet's QR doesn't linger on screen).
         self.receive_qr.remove_flag(lv.obj.FLAG.HIDDEN)
+        if getattr(self, "dashboard", None):
+            self.dashboard.show_receive(True)
 
     def error_cb(self, error):
         if self.wallet and self.wallet.is_running():
@@ -3811,7 +3535,7 @@ class DisplayWallet(Activity):
             if hasattr(self, '_last_balance') and self._last_balance:
                 print(f"WARNING: {error} (keeping cached data on screen)")
             else:
-                self.payments_label.set_text(str(error))
+                _activity_text(self, str(error))
         # An error means time-since-last-success keeps growing. Recompute
         # the tier opportunistically so the dot updates without waiting
         # for the next timer tick. The timer still runs in the background
@@ -3854,8 +3578,8 @@ class DisplayWallet(Activity):
              "_callbacks": _wallet_callbacks},
             {"title": "Customise", "key": "customise", "ui": "activity",
              "activity_class": CustomiseSettingsActivity,
-             "placeholder": "Balance denomination, hero image, payment sound and animation",
-             "_callbacks": {"denomination": self._on_denomination_changed, "hero_image": self._on_hero_image_changed, "hero_name": self._on_hero_name_changed, "payments_to_show": self._on_payments_to_show_changed, "payment_sound": self._on_payment_sound_changed, "payment_animation": self._on_payment_animation_changed}},
+             "placeholder": "Appearance, balance, sound and animation",
+             "_callbacks": {"denomination": self._on_denomination_changed, "payments_to_show": self._on_payments_to_show_changed, "payment_sound": self._on_payment_sound_changed, "payment_animation": self._on_payment_animation_changed}},
             {"title": "Screen Lock", "key": "screen_lock", "activity_class": True,
              "placeholder": _screen_lock_label(self.prefs),
              "_label": _screen_lock_label},
@@ -3948,19 +3672,19 @@ class DisplayWallet(Activity):
         if hasattr(self, '_last_balance'):
             self.display_balance(self._last_balance)
         if self.wallet and self.wallet.payment_list and len(self.wallet.payment_list) > 0:
-            self.payments_label.set_text(str(self.wallet.payment_list))
+            _activity_text(self, str(self.wallet.payment_list), self.wallet.payment_list)
 
     def _on_denomination_changed(self, new_value):
         """Called when balance denomination setting changes."""
         if hasattr(self, '_last_balance'):
             self.display_balance(self._last_balance)
         if self.wallet and self.wallet.payment_list and len(self.wallet.payment_list) > 0:
-            self.payments_label.set_text(str(self.wallet.payment_list))
+            _activity_text(self, str(self.wallet.payment_list), self.wallet.payment_list)
 
     def main_ui_set_defaults(self):
         self.balance_label.set_text("Welcome!")
         self.balance_unit_label.set_text("")
-        self.payments_label.set_text(lv.SYMBOL.REFRESH)
+        _activity_text(self, lv.SYMBOL.REFRESH)
 
     def qr_clicked_cb(self, event):
         print("QR clicked")

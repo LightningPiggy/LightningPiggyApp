@@ -44,6 +44,14 @@ class TestAppThemeView(unittest.TestCase):
         v = displaywallet._AppThemeView("light", "0xABCDEF")
         self.assertEqual(v.get_string("theme_primary_color"), "0xABCDEF")
 
+    def test_os_font_choice_survives_app_theme_override(self):
+        class OS:
+            def get_string(self, key, default=None):
+                return "large" if key == "system_font_size" else default
+        view = displaywallet._AppThemeView("dark", "ff388a", OS())
+        self.assertEqual(view.get_string("system_font_size"), "large")
+        self.assertEqual(view.get_string("theme_light_dark"), "dark")
+
     def test_unknown_key_returns_default(self):
         v = displaywallet._AppThemeView("dark", "0x123456")
         self.assertEqual(v.get_string("unrelated_key", "fallback"), "fallback")

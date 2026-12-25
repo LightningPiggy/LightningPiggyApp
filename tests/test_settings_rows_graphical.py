@@ -114,7 +114,7 @@ class TestCustomiseRows(unittest.TestCase):
         self._open_customise()
         self.assertEqual(self._row("Payment Sound"), "Pig Squeal")
         self.assertEqual(self._row("Balance Denomination"), "btc")
-        self.assertEqual(self._row("Theme"), "Dark")
+        self.assertEqual(self._row("Appearance"), "Dark")
 
     def test_payment_sound_row_after_a_pick(self):
         self._open_customise()
@@ -161,17 +161,17 @@ class TestCustomiseRows(unittest.TestCase):
         self._open_customise()
         self.customise.startSettingActivity(self._setting("theme_override"))
         _render()
-        self.assertEqual(self._row("Theme"), "Light")
+        self.assertEqual(self._row("Appearance"), "Light")
         self._pick_sound("oink")
-        self.assertEqual(self._row("Theme"), "Light")
+        self.assertEqual(self._row("Appearance"), "Light")
         self.assertEqual(self._row("Payment Sound"), "Pig Oink")
 
     def test_theme_row_follows_the_os_without_an_override(self):
         # No app override: the row keeps the OS theme it was opened with.
         self._open_customise()
-        shown = self._row("Theme")
+        shown = self._row("Appearance")
         self._pick_sound("oink")
-        self.assertEqual(self._row("Theme"), shown)
+        self.assertEqual(self._row("Appearance"), shown)
 
 
 class TestMainSettingsRows(unittest.TestCase):
@@ -246,6 +246,22 @@ class TestMainSettingsRows(unittest.TestCase):
         self.assertEqual(self._row("Wallet"), "not configured")
         self._visit_wallet("Wallet", {"wallet_type": "nwc", "nwc_url": "nostr+walletconnect://test"})
         self.assertEqual(self._row("Wallet"), "Lightning")
+
+    def test_design_and_goal_are_wallet_specific(self):
+        self._put_wallets()
+        editor = self.prefs.edit()
+        editor.put_string("wallet_style_2", "classic")
+        editor.put_string("savings_target_2", "30000")
+        editor.commit()
+        self._open_settings()
+        self.main.startSettingActivity(self._setting("wallet_type"))
+        _render()
+        page = view.screen_stack[-1][0]
+        rows = {r["title"]: r for r in page.settings}
+        self.assertEqual(rows["Design"]["key"], "wallet_style_2")
+        self.assertEqual(rows["Savings target (sats)"]["key"], "savings_target_2")
+        self.assertEqual(rows["Wallet name"]["key"], "hero_name_2")
+        self.assertIsNone(self.prefs.get_string("wallet_style"))
 
     def test_wallet_row_for_the_second_wallet(self):
         self._put_wallets()
