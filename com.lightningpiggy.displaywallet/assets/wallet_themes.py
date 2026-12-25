@@ -1,4 +1,4 @@
-"""Wallet styles. Each theme has light and dark colours and indexed card backgrounds."""
+"""Wallet designs. Each card shares the same controls and light/dark appearance."""
 
 import lvgl as lv
 from mpos import AppearanceManager, FontManager, NumberFormat, add_focus_border
@@ -92,12 +92,27 @@ THEMES = {
 }
 
 
+from card_catalog import MOBILE_CARDS
+
+# Extra cards share the same page, settings, and controls as Piggy.
+# The build script bakes each gradient and illustration into one indexed PNG.
+_DARK_INK = set()
+for _, key, dark_ink in MOBILE_CARDS:
+    THEMES[key] = THEMES["mobile"]
+    if dark_ink:
+        _DARK_INK.add(key)
+
+
 def options():
-    return [("Original", "original")] + [(k[0].upper() + k[1:], k) for k in sorted(THEMES)]
+    return [("Original", "original"), ("Classic bike", "classic"), ("Clock", "clock"),
+            ("Piggy", "mobile")] + [(name, key) for name, key, _ in MOBILE_CARDS]
 
 
 def palette(style):
-    return THEMES[style][0 if AppearanceManager.is_light_mode() else 1]
+    colors = THEMES[style][0 if AppearanceManager.is_light_mode() else 1]
+    if style in _DARK_INK:
+        return colors[:7] + (0x241A0D, 0x241A0D) + colors[9:]
+    return colors
 
 
 def style_settings(screen, settings, style):
@@ -180,6 +195,7 @@ class Dashboard:
 
     def __init__(self, app, style, suffix):
         self.app = app
+        self.design = style
         self.colors = palette(style)
         page, panel, text, muted, line, accent, card, ink, digits = self.colors[:9]
         display = lv.display_get_default()
@@ -256,7 +272,7 @@ class Dashboard:
         hero.add_event_cb(self._release, lv.EVENT.RELEASED, None)
         self.art = art = lv.image(hero)
         name = style + ("-compact" if small else "")
-        if style != "mobile" and not AppearanceManager.is_light_mode():
+        if style in ("classic", "clock") and not AppearanceManager.is_light_mode():
             name += "-dark"
         art.set_src(app.ICON_PATH + "res/themes/" + name + ".png")
         art.update_layout()
