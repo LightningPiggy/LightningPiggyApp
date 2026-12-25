@@ -1,4 +1,4 @@
-"""The classic bike wallet design in light and dark appearance."""
+"""Wallet designs. Each card shares the same controls and light/dark appearance."""
 
 import lvgl as lv
 from mpos import Activity, DisplayMetrics, AppearanceManager, FontManager, NumberFormat, add_focus_border
@@ -33,7 +33,75 @@ THEMES = {
             0xFF95A8,
         ),
     ),
+    "clock": (
+        (
+            0xFCF8FC,
+            0xFFFFFF,
+            0x21172A,
+            0x675673,
+            0xEDE7EF,
+            0xBF0059,
+            0xFFE9F2,
+            0x3B1832,
+            0xCB0053,
+            0x008269,
+            0xBE3050,
+        ),
+        (
+            0x000000,
+            0x000000,
+            0xFFF9FF,
+            0xB1BEC8,
+            0x22272E,
+            0xFF388A,
+            0x200912,
+            0xFFDCEB,
+            0xFF388A,
+            0x64EFC7,
+            0xFF95BE,
+        ),
+    ),
+    "mobile": (
+        (
+            0xF5F5F5,
+            0xFFFFFF,
+            0x15171A,
+            0x52616E,
+            0xDDE1E3,
+            0xEC008C,
+            0x7A30F3,
+            0xFFFFFF,
+            0xFFFFFF,
+            0x2E7D32,
+            0xBD3441,
+        ),
+        (
+            0x000000,
+            0x000000,
+            0xF5F6F7,
+            0xA0ABB8,
+            0x2A2E34,
+            0xFF60B4,
+            0x7A30F3,
+            0xFFFFFF,
+            0xFFFFFF,
+            0x66BB6A,
+            0xFF818A,
+        ),
+    ),
 }
+
+
+from card_catalog import MOBILE_CARDS
+
+RIDES = (("Seaside Sunset", "skateboard"), ("Starlight City", "electric-car"))
+for _, key in RIDES:
+    THEMES[key] = THEMES["classic"]
+
+# Extra cards share the same page, settings, and controls as Piggy.
+# The build script bakes each gradient and illustration into one indexed PNG.
+for _, key in MOBILE_CARDS:
+    THEMES[key] = THEMES["mobile"]
 
 
 DEFAULT_DESIGN = "classic"
@@ -45,7 +113,8 @@ def selected_design(prefs, suffix):
 
 
 def options():
-    return [("Meadow Ride", DEFAULT_DESIGN)]
+    return [("Meadow Ride", DEFAULT_DESIGN), ("Clock", "clock"),
+            ("Piggy", "mobile")] + list(RIDES) + list(MOBILE_CARDS)
 
 
 def palette(style):
@@ -116,6 +185,15 @@ def _wallet_names(prefs, slots=(1, 2)):
     return [str(slots[i]) + " · " + name if names.count(name) > 1 else name for i, name in enumerate(names)]
 
 
+def _pointer_position():
+    device = lv.indev_active()
+    if device and device.get_type() == lv.INDEV_TYPE.POINTER:
+        point = lv.point_t()
+        device.get_point(point)
+        return point.x, point.y
+    return None
+
+
 def _wallet_swipe(start, end, width, edge):
     # The OS owns the left and top edges. Leave the opposite edge free too.
     x, y = start
@@ -125,8 +203,6 @@ def _wallet_swipe(start, end, width, edge):
     if abs(dx) < max(28, width // 10) or abs(dx) < 2 * abs(dy):
         return 0
     return 1 if dx < 0 else -1
-
-
 
 
 def design_name(prefs, suffix):
@@ -155,7 +231,7 @@ class DesignPicker(Activity):
         w, h = DisplayMetrics.width(), DisplayMetrics.height()
         small = min(w, h) <= 320
         gap, bar = (5, 38) if small else (12, 58)
-        self.cols = 2 if small else 3
+        self.cols = 1 if w < 300 else (2 if small else 3)
         rows = 1 if h < 215 else 2
         if len(self.choices) == 1:
             self.cols = rows = 1
@@ -166,6 +242,7 @@ class DesignPicker(Activity):
         self.width = (w - gap) // self.cols - gap
         self.height = (h - bar * 2 - gap) // rows - gap
         self.font = FontManager.getFont(size=14 if small else 22)
+        self.counter_font = FontManager.getFont(size=12) if w < 300 else self.font
         bg, self.panel, self.ink, _, self.line, self.accent = palette(self.selected)[:6]
         screen = lv.obj()
         screen.remove_style_all()
@@ -173,13 +250,15 @@ class DesignPicker(Activity):
         screen.set_style_bg_opa(lv.OPA.COVER, 0)
         screen.remove_flag(lv.obj.FLAG.SCROLLABLE)
         self.grid = _box(screen, 0, bar, w, h - 2 * bar, bg)
+        self._swipe_start = None
+        self._bind_preview(self.grid)
         self._button(screen, lv.SYMBOL.LEFT, gap, 0, bar, bar, lambda e: self.finish())
         title = _label(screen, self.setting["title"], bar + gap, 0, w - 2 * (bar + gap), bar, self.font, self.ink)
         title.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
         if self.pages > 1:
             self.previous = self._button(screen, lv.SYMBOL.LEFT, gap, h-bar, bar+gap, bar, lambda e: self._turn(-1))
             self.next_page = self._button(screen, lv.SYMBOL.RIGHT, w//2-bar, h-bar, bar+gap, bar, lambda e: self._turn(1))
-            self.counter = _label(screen, "", bar+2*gap, h-bar, w//2-2*bar-2*gap, bar, self.font, self.ink)
+            self.counter = _label(screen, "", bar+2*gap, h-bar, w//2-2*bar-2*gap, bar, self.counter_font, self.ink)
             self.counter.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
         self.save = self._button(screen, "Save", w*3//5, h-bar, w-w*3//5-gap, bar-gap, self.save_input, True)
         self.setContentView(screen)
@@ -196,6 +275,29 @@ class DesignPicker(Activity):
         box.add_flag(lv.obj.FLAG.CLICKABLE)
         box.add_event_cb(callback, lv.EVENT.CLICKED, None)
         add_focus_border(box)
+
+    def _bind_preview(self, box, key=None):
+        # Keep the press on its starting card even when crossing other cards.
+        box.add_flag(lv.obj.FLAG.CLICKABLE | lv.obj.FLAG.PRESS_LOCK)
+        box.add_event_cb(self._preview_press, lv.EVENT.PRESSED, None)
+        box.add_event_cb(lambda e: self._preview_click(key), lv.EVENT.CLICKED, None)
+
+    def _preview_press(self, event):
+        self._swipe_start = _pointer_position()
+
+    def _preview_click(self, key):
+        # LVGL also sends CLICKED after a drag on a non-scrolling widget.
+        start, end = self._swipe_start, _pointer_position()
+        self._swipe_start = None
+        if start is not None and end is not None:
+            step = _wallet_swipe(start, end, self.grid.get_width(), AppearanceManager.NOTIFICATION_BAR_HEIGHT)
+            if step and self.pages > 1:
+                self._turn(step)
+                return
+            if max(abs(end[i] - start[i]) for i in (0, 1)) >= 10:
+                return
+        if key is not None:
+            self._select(key)
 
     def _turn(self, step):
         self.page = (self.page + step) % self.pages
@@ -218,14 +320,15 @@ class DesignPicker(Activity):
             frame = _box(tile, 1, 1, w-6, h-caption-5, palette(key)[6], gap)
             frame.set_style_clip_corner(True, 0)
             art = lv.image(frame)
-            art.set_src(art_path(self.setting["base"], key, self.pages > 1))
+            art.set_src(art_path(self.setting["base"], key, w < 300 and w < 3 * (h-caption)))
             art.update_layout()
             art.set_scale_x((w-6)*256 // max(1, art.get_width()))
             art.set_scale_y((h-caption-5)*256 // max(1, art.get_height()))
             art.center()
             title = _label(tile, label, 0, h-caption-4, w-4, caption, self.font, self.ink)
             title.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
-            self._bind(tile, lambda e, k=key: self._select(k))
+            self._bind_preview(tile, key)
+            add_focus_border(tile)
             self.tiles.append((key, tile, title, label))
         self._select(self.selected)
 
@@ -272,6 +375,7 @@ class Dashboard:
         self.slots = slots
         active = int(suffix[1:]) if suffix else 1
         self.slot = self.slots.index(active) if active in self.slots else 0
+        self._point = _pointer_position
         self.start = None
         self.dragged = False
         title_font = FontManager.getFont(size=16 if small else 24)
@@ -341,7 +445,7 @@ class Dashboard:
         self.number = _label(hero, "", p, 0, self.available, tall, body, digits)
         self.unit = _label(hero, "", p, 0, self.available, tall, body, digits)
         self.fonts = []
-        filename = "montserrat-digits"
+        filename = "piggy-seven" if style == "clock" else "montserrat-digits"
         try:
             for size in (32, 24) if small else (min(84, tall * 34 // 100), 48, 34):
                 self.fonts.append(
@@ -363,7 +467,7 @@ class Dashboard:
             )
             track = _box(hero, p, by, self.available, bh, ink, bh)
             track.set_style_bg_opa(50, 0)
-            self.fill = _box(track, 0, 0, 1, bh, digits, bh)
+            self.fill = _box(track, 0, 0, 1, bh, 0xFFDF54 if style == "mobile" else digits, bh)
 
         receive = _box(root, w - p - side, head, side, tall, page)
         self._action(receive, app.qr_clicked_cb)
@@ -428,14 +532,6 @@ class Dashboard:
 
     def _pick(self, event):
         self._choose(self.picker.get_selected())
-
-    def _point(self):
-        device = lv.indev_active()
-        if device and device.get_type() == lv.INDEV_TYPE.POINTER:
-            point = lv.point_t()
-            device.get_point(point)
-            return point.x, point.y
-        return None
 
     def _press(self, event):
         self.start = self._point()
