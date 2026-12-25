@@ -1,8 +1,8 @@
 # Wallet designs
 
-Open **Settings → Wallet → Design** to choose Classic bike for that wallet. Original keeps the existing display and hero image. **Settings → Customise → Appearance** switches the whole app between Light and Dark.
+Meadow Ride is the default wallet card. **Settings → Customise → Appearance** switches the whole app between Light and Dark.
 
-![Classic bike in both appearances](classic.png)
+![Meadow Ride in both appearances](classic.png)
 
 The 800 × 480 desktop captures use sample data and a demo QR.
 

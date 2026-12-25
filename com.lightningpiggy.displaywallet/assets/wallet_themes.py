@@ -1,7 +1,7 @@
 """The classic bike wallet design in light and dark appearance."""
 
 import lvgl as lv
-from mpos import AppearanceManager, FontManager, NumberFormat, add_focus_border
+from mpos import Activity, DisplayMetrics, AppearanceManager, FontManager, NumberFormat, add_focus_border
 
 # Page, panel, text, secondary, divider, accent, card, card text, digits, credit, debit.
 THEMES = {
@@ -36,8 +36,16 @@ THEMES = {
 }
 
 
+DEFAULT_DESIGN = "classic"
+
+
+def selected_design(prefs, suffix):
+    key = prefs.get_string("wallet_style" + suffix, DEFAULT_DESIGN)
+    return key if key in THEMES else DEFAULT_DESIGN
+
+
 def options():
-    return [("Original", "original"), ("Classic bike", "classic")]
+    return [("Meadow Ride", DEFAULT_DESIGN)]
 
 
 def palette(style):
@@ -119,11 +127,129 @@ def _wallet_swipe(start, end, width, edge):
     return 1 if dx < 0 else -1
 
 
+DARK_ART = ("classic",)
+
+
+def design_name(prefs, suffix):
+    current = selected_design(prefs, suffix)
+    return next(label for label, key in options() if key == current)
+
+
+def art_path(base, style, small):
+    name = style + ("-compact" if small else "")
+    if style in DARK_ART and not AppearanceManager.is_light_mode():
+        name += "-dark"
+    return base + "res/themes/" + name + ".png"
+
+
+class DesignPicker(Activity):
+    """Bound the number of decoded thumbnails, even for large catalogues."""
+
+    def onCreate(self):
+        extras = self.getIntent().extras
+        self.setting = extras["setting"]
+        self.prefs = extras["prefs"]
+        self.choices = options()
+        self.selected = selected_design(self.prefs, self.setting["suffix"])
+        index = [key for _, key in self.choices].index(self.selected)
+        w, h = DisplayMetrics.width(), DisplayMetrics.height()
+        small = min(w, h) <= 320
+        gap, bar = (5, 38) if small else (12, 58)
+        self.cols = 2 if small else 3
+        rows = 1 if h < 215 else 2
+        if len(self.choices) == 1:
+            self.cols = rows = 1
+        self.limit = rows * self.cols
+        self.pages = (len(self.choices) + self.limit - 1) // self.limit
+        self.page = index // self.limit
+        self.gap = gap
+        self.width = (w - gap) // self.cols - gap
+        self.height = (h - bar * 2 - gap) // rows - gap
+        self.font = FontManager.getFont(size=14 if small else 22)
+        bg, self.panel, self.ink, _, self.line, self.accent = palette(self.selected)[:6]
+        screen = lv.obj()
+        screen.remove_style_all()
+        screen.set_style_bg_color(lv.color_hex(bg), 0)
+        screen.set_style_bg_opa(lv.OPA.COVER, 0)
+        screen.remove_flag(lv.obj.FLAG.SCROLLABLE)
+        self.grid = _box(screen, 0, bar, w, h - 2 * bar, bg)
+        self._button(screen, lv.SYMBOL.LEFT, gap, 0, bar, bar, lambda e: self.finish())
+        title = _label(screen, self.setting["title"], bar + gap, 0, w - 2 * (bar + gap), bar, self.font, self.ink)
+        title.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
+        if self.pages > 1:
+            self.previous = self._button(screen, lv.SYMBOL.LEFT, gap, h-bar, bar+gap, bar, lambda e: self._turn(-1))
+            self.next_page = self._button(screen, lv.SYMBOL.RIGHT, w//2-bar, h-bar, bar+gap, bar, lambda e: self._turn(1))
+            self.counter = _label(screen, "", bar+2*gap, h-bar, w//2-2*bar-2*gap, bar, self.font, self.ink)
+            self.counter.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
+        self.save = self._button(screen, "Save", w*3//5, h-bar, w-w*3//5-gap, bar-gap, self.save_input, True)
+        self.setContentView(screen)
+        self._show()
+
+    def _button(self, parent, text, x, y, w, h, callback, primary=False):
+        box = _box(parent, x, y, w, h, self.accent if primary else self.panel, h//3)
+        label = _label(box, text, 0, 0, w, h, self.font, palette(self.selected)[0] if primary else self.ink)
+        label.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
+        self._bind(box, callback)
+        return box
+
+    def _bind(self, box, callback):
+        box.add_flag(lv.obj.FLAG.CLICKABLE)
+        box.add_event_cb(callback, lv.EVENT.CLICKED, None)
+        add_focus_border(box)
+
+    def _turn(self, step):
+        self.page = (self.page + step) % self.pages
+        self._show()
+
+    def _show(self):
+        self.grid.clean()
+        self.tiles = []
+        if self.pages > 1:
+            self.counter.set_text("%d/%d" % (self.page + 1, self.pages))
+        gap, w, h = self.gap, self.width, self.height
+        start = self.page * self.limit
+        for n, (label, key) in enumerate(self.choices[start:start+self.limit]):
+            x, y = gap + n % self.cols * (w + gap), gap + n // self.cols * (h + gap)
+            tile = _box(self.grid, x, y, w, h, self.panel, gap + 3)
+            tile.set_style_clip_corner(True, 0)
+            tile.set_style_border_post(True, 0)
+            tile.set_style_border_width(2, 0)
+            caption = self.font.get_line_height() + gap
+            frame = _box(tile, 1, 1, w-6, h-caption-5, palette(key)[6], gap)
+            frame.set_style_clip_corner(True, 0)
+            art = lv.image(frame)
+            art.set_src(art_path(self.setting["base"], key, self.pages > 1))
+            art.update_layout()
+            art.set_scale_x((w-6)*256 // max(1, art.get_width()))
+            art.set_scale_y((h-caption-5)*256 // max(1, art.get_height()))
+            art.center()
+            title = _label(tile, label, 0, h-caption-4, w-4, caption, self.font, self.ink)
+            title.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
+            self._bind(tile, lambda e, k=key: self._select(k))
+            self.tiles.append((key, tile, title, label))
+        self._select(self.selected)
+
+    def _select(self, key):
+        self.selected = key
+        for value, tile, title, label in self.tiles:
+            active = key == value
+            tile.set_style_border_color(lv.color_hex(self.accent if active else self.line), 0)
+            title.set_text((lv.SYMBOL.OK + " " if active else "") + label)
+            title.set_style_text_color(lv.color_hex(self.accent if active else self.ink), 0)
+
+    def save_input(self, event=None):
+        editor = self.prefs.edit()
+        editor.put_string(self.setting["key"], self.selected)
+        editor.commit()
+        self.finish()
+
+
 class Dashboard:
     """One view for all styles. DisplayWallet owns the QR, status and wallet data."""
 
     def __init__(self, app, style, suffix):
         self.app = app
+        self.design = style
         self.colors = palette(style)
         page, panel, text, muted, line, accent, card, ink, digits = self.colors[:9]
         display = lv.display_get_default()
@@ -199,10 +325,7 @@ class Dashboard:
         hero.add_event_cb(self._press, lv.EVENT.PRESSED, None)
         hero.add_event_cb(self._release, lv.EVENT.RELEASED, None)
         self.art = art = lv.image(hero)
-        name = style + ("-compact" if small else "")
-        if not AppearanceManager.is_light_mode():
-            name += "-dark"
-        art.set_src(app.ICON_PATH + "res/themes/" + name + ".png")
+        art.set_src(art_path(app.ICON_PATH, style, small))
         art.update_layout()
         aw, ah = max(1, art.get_width()), max(1, art.get_height())
         art.set_scale_x((wide * 256 + aw - 1) // aw)

@@ -37,10 +37,10 @@ class TestWalletThemes(unittest.TestCase):
         lv.screen_load(self.original)
         self.wallet.main_screen.delete()
 
-    def test_sizes_and_return_to_original(self):
+    def test_sizes_and_default_design(self):
         app = self.wallet
         app.show_wallet_screen()
-        self.assertIsNone(app.dashboard)
+        self.assertEqual(app.dashboard.design, "classic")
         qr = app.receive_qr
         app.receive_qr_data = "DEMO"
         payments = UniqueSortedList()
@@ -67,9 +67,10 @@ class TestWalletThemes(unittest.TestCase):
                 self.assertTrue(qr.get_x() + qr.get_width() <= size[0])
                 self.assertTrue(view.history.get_y() + view.history.get_height() <= size[1])
                 self.assertEqual(view.number.get_text(), app.balance_label.get_text())
-        app.prefs.values["wallet_style"] = "original"
-        app.show_wallet_screen()
-        self.assertIsNone(app.dashboard)
+        for retired in ("original", "unknown", "xapo"):
+            app.prefs.values["wallet_style"] = retired
+            app.show_wallet_screen()
+            self.assertEqual(app.dashboard.design, "classic")
         self.assertTrue(app.receive_qr is qr)
 
     def test_target_uses_only_this_wallet(self):
@@ -89,7 +90,7 @@ class TestWalletThemes(unittest.TestCase):
         self.assertTrue(app.receive_qr.has_flag(lv.obj.FLAG.HIDDEN))
 
     def test_picker_and_invalid_targets(self):
-        self.assertEqual([key for label, key in options()], ["original", "classic"])
+        self.assertEqual([key for label, key in options()], ["classic"])
         for raw in (None, "", "0", "bad", "-12", "1.5", "9" * 20):
             self.assertEqual(target_sats(raw), 0)
         self.assertEqual(target_sats(" 30000 "), 30000)
