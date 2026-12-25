@@ -20,7 +20,7 @@ Only the selected Lightning wallet is monitored. Each wallet has its own cached 
 
 - [docs/troubleshooting.md](docs/troubleshooting.md) — setup problems and fixes (e.g. the LNbits Pay Link "Invalid URL for LNURL encoding" error on Umbrel).
 - [docs/appearance.md](docs/appearance.md) — theming / appearance.
-- [Wallet designs](docs/themes/README.md) shows Meadow Ride and the other 21 cards. Open **Settings → Wallet → Design** to preview and save a card for that wallet.
+- [Wallet designs](docs/themes/README.md) shows Meadow Ride and the other 22 cards. Open **Settings → Wallet → Design** to preview and save a card for that wallet.
 - [docs/assets.md](docs/assets.md) — image/asset format rules (indexed-palette PNGs).
 - [docs/dino-easter-egg.md](docs/dino-easter-egg.md) — **handover** for the
   hidden "Lightning Piggy Jump" mini-game (triple-tap the wallet-type indicator
