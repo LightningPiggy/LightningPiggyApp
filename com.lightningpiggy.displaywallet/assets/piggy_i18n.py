@@ -6,6 +6,7 @@ LANGUAGES = (
     ("Français", "fr"),
     ("Español", "es"),
     ("Magyar", "hu"),
+    ("简体中文", "zh-Hans"),
 )
 PREFERENCE = "language_override"
 _CATALOGUE_DIR = "apps/com.lightningpiggy.displaywallet/res/values/"
@@ -23,9 +24,19 @@ def _system_language():
         return SharedPreferences("com.micropythonos.settings").get_string("language", "en")
 
 
+def _available_languages():
+    # The Chinese font lives on the data partition and may be absent
+    # after a wipe or when the app is installed on older firmware.
+    from mpos import FontManager
+    supports = getattr(FontManager, "supports_chinese", None)
+    if supports and supports():
+        return LANGUAGES
+    return tuple(pair for pair in LANGUAGES if pair[1] != "zh-Hans")
+
+
 def resolve_language(preference, system_language):
     code = system_language if preference == "system" else preference
-    for _, supported in LANGUAGES:
+    for _, supported in _available_languages():
         if code == supported:
             return code
     return "en"
@@ -71,7 +82,7 @@ def tr(text):
 def language_label(prefs, active_code):
     # Display the effective language, including after an unavailable or
     # corrupt catalogue caused an English fallback.
-    for name, code in LANGUAGES:
+    for name, code in _available_languages():
         if active_code == code:
             if prefs.get_string(PREFERENCE, "system") == "system":
                 return tr("System default") + " (" + name + ")"
@@ -82,7 +93,7 @@ def language_label(prefs, active_code):
 def language_setting():
     return {
         "title": tr("Language"), "key": PREFERENCE, "ui": "radiobuttons",
-        "ui_options": [(tr("System default"), "system")] + list(LANGUAGES),
+        "ui_options": [(tr("System default"), "system")] + list(_available_languages()),
         "default_value": "system",
     }
 
