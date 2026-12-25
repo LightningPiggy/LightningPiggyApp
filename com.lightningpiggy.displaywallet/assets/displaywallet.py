@@ -725,6 +725,7 @@ class WalletSettingsActivity(SettingsActivity):
         if s:
             wallet_type_setting["note"] = _SLOT2_WALLET_TYPE_NOTE
         from wallet_themes import options
+        from currency import CODES
         design = "wallet_style" + s
         has_card = lambda row: self.prefs.get_string(design, "original") != "original"
         self.settings = [
@@ -736,6 +737,10 @@ class WalletSettingsActivity(SettingsActivity):
             {"title": "Savings target (sats)", "key": "savings_target" + s,
              "note": "Whole sats, digits only. Clear to turn off.", "should_show": has_card},
             {"title": "Savings goal name", "key": "savings_name" + s, "should_show": has_card},
+            {"title": "Default currency", "key": "preferred_currency" + s,
+             "ui": "radiobuttons", "default_value": "off",
+             "ui_options": [("Off", "off")] + [(code, code) for code in CODES],
+             "note": "Tap the balance for an estimate. CoinGecko sees your IP and currency."},
             {"title": "LNBits URL", "key": "lnbits_url" + s,
              "placeholder": "https://demo.lnbits.com", "should_show": _should_show_wallet_setting, "_slot": self.slot},
             {"title": "LNBits Read Key", "key": "lnbits_readkey" + s,
@@ -2511,6 +2516,7 @@ class DisplayWallet(Activity):
         return (wt, slot)
 
     def onPause(self, main_screen):
+        self._close_estimate()
         leaving_app = self.destination not in (FullscreenQR, MainSettingsActivity)
         if self.wallet and leaving_app:
             self.wallet.stop() # don't stop the wallet for fullscreen QR or settings
@@ -2532,6 +2538,7 @@ class DisplayWallet(Activity):
         cm.unregister_callback(self.network_changed)
 
     def onDestroy(self, main_screen):
+        self._close_estimate()
         # Stop the BOOT button watcher (its task checks
         # self._boot_button_keep_running every 50 ms, so this will exit on
         # the next tick — no hard kill needed).
@@ -2698,6 +2705,7 @@ class DisplayWallet(Activity):
         fire network_changed to start the new wallet. Mirrors the swap path
         in onResume — used when the swap is triggered from outside the
         Settings round-trip (e.g. by the BOOT button)."""
+        self._close_estimate()
         old_wallet = self.wallet
         if old_wallet:
             old_wallet.stop()
@@ -3699,6 +3707,8 @@ class DisplayWallet(Activity):
          Balance on, the other wallet's is added here, at the last moment, so
          `_last_balance` and the count-up animation stay the active wallet's."""
          self._last_balance = balance
+         if getattr(self, "_estimate", None):
+             self._estimate.refresh()
          other_unknown = False
          if self._other_wallet_key is not None:
              if self._other_balance is None:
@@ -3954,13 +3964,27 @@ class DisplayWallet(Activity):
         editor.commit()
         self._update_hero_image()
 
+    _estimate = None
+
+    def _close_estimate(self):
+        if self._estimate:
+            self._estimate.close()
+
     def balance_label_clicked_cb(self, event):
-        """Cycle through balance denominations on tap — writes to the active
-        slot's denomination pref so each wallet remembers its own display
-        format independently."""
+        """Show the optional estimate or keep the existing unit cycle."""
         if self._is_screen_locked():
             return
+        if self._estimate:
+            self._close_estimate()
+            return
         _, s = self._active_slot_and_suffix()
+        code = self.prefs.get_string("preferred_currency" + s, "off")
+        if code != "off":
+            from currency import CODES
+            if code in CODES:
+                from currency_view import Estimate
+                self._estimate = Estimate(self, code)
+                return
         key = "balance_denomination" + s
         current = self.prefs.get_string(key, "sats")
         try:
