@@ -13,9 +13,9 @@ THEMES = {
             0x74566B,
             0xF4E9E3,
             0xC61D58,
-            0xFFE7BC,
-            0x402034,
-            0xB21549,
+            0x563045,
+            0xFFF5DC,
+            0xFFDF75,
             0x007658,
             0xC1294D,
         ),
@@ -127,7 +127,6 @@ def _wallet_swipe(start, end, width, edge):
     return 1 if dx < 0 else -1
 
 
-DARK_ART = ("classic",)
 
 
 def design_name(prefs, suffix):
@@ -137,7 +136,8 @@ def design_name(prefs, suffix):
 
 def art_path(base, style, small):
     name = style + ("-compact" if small else "")
-    if style in DARK_ART and not AppearanceManager.is_light_mode():
+    # Ride illustrations keep their own dusk gradient in either appearance.
+    if style == "clock" and not AppearanceManager.is_light_mode():
         name += "-dark"
     return base + "res/themes/" + name + ".png"
 
