@@ -1,4 +1,4 @@
-"""The classic bike wallet design in light and dark appearance."""
+"""Wallet designs. Each card shares the same controls and light/dark appearance."""
 
 import lvgl as lv
 from mpos import AppearanceManager, FontManager, NumberFormat, add_focus_border
@@ -33,15 +33,86 @@ THEMES = {
             0xFF95A8,
         ),
     ),
+    "clock": (
+        (
+            0xFCF8FC,
+            0xFFFFFF,
+            0x21172A,
+            0x675673,
+            0xEDE7EF,
+            0xBF0059,
+            0xFFE9F2,
+            0x3B1832,
+            0xCB0053,
+            0x008269,
+            0xBE3050,
+        ),
+        (
+            0x000000,
+            0x000000,
+            0xFFF9FF,
+            0xB1BEC8,
+            0x22272E,
+            0xFF388A,
+            0x200912,
+            0xFFDCEB,
+            0xFF388A,
+            0x64EFC7,
+            0xFF95BE,
+        ),
+    ),
+    "mobile": (
+        (
+            0xF5F5F5,
+            0xFFFFFF,
+            0x15171A,
+            0x52616E,
+            0xDDE1E3,
+            0xEC008C,
+            0x7A30F3,
+            0xFFFFFF,
+            0xFFFFFF,
+            0x2E7D32,
+            0xBD3441,
+        ),
+        (
+            0x000000,
+            0x000000,
+            0xF5F6F7,
+            0xA0ABB8,
+            0x2A2E34,
+            0xFF60B4,
+            0x7A30F3,
+            0xFFFFFF,
+            0xFFFFFF,
+            0x66BB6A,
+            0xFF818A,
+        ),
+    ),
 }
 
 
+from card_catalog import MOBILE_CARDS
+
+# Extra cards share the same page, settings, and controls as Piggy.
+# The build script bakes each gradient and illustration into one indexed PNG.
+_DARK_INK = set()
+for _, key, dark_ink in MOBILE_CARDS:
+    THEMES[key] = THEMES["mobile"]
+    if dark_ink:
+        _DARK_INK.add(key)
+
+
 def options():
-    return [("Original", "original"), ("Classic bike", "classic")]
+    return [("Original", "original"), ("Classic bike", "classic"), ("Clock", "clock"),
+            ("Piggy", "mobile")] + [(name, key) for name, key, _ in MOBILE_CARDS]
 
 
 def palette(style):
-    return THEMES[style][0 if AppearanceManager.is_light_mode() else 1]
+    colors = THEMES[style][0 if AppearanceManager.is_light_mode() else 1]
+    if style in _DARK_INK:
+        return colors[:7] + (0x241A0D, 0x241A0D) + colors[9:]
+    return colors
 
 
 def style_settings(screen, settings, style):
@@ -124,6 +195,7 @@ class Dashboard:
 
     def __init__(self, app, style, suffix):
         self.app = app
+        self.design = style
         self.colors = palette(style)
         page, panel, text, muted, line, accent, card, ink, digits = self.colors[:9]
         display = lv.display_get_default()
@@ -200,7 +272,7 @@ class Dashboard:
         hero.add_event_cb(self._release, lv.EVENT.RELEASED, None)
         self.art = art = lv.image(hero)
         name = style + ("-compact" if small else "")
-        if not AppearanceManager.is_light_mode():
+        if style in ("classic", "clock") and not AppearanceManager.is_light_mode():
             name += "-dark"
         art.set_src(app.ICON_PATH + "res/themes/" + name + ".png")
         art.update_layout()
@@ -219,7 +291,7 @@ class Dashboard:
         self.number = _label(hero, "", p, 0, self.available, tall, body, digits)
         self.unit = _label(hero, "", p, 0, self.available, tall, body, digits)
         self.fonts = []
-        filename = "montserrat-digits"
+        filename = "piggy-seven" if style == "clock" else "montserrat-digits"
         try:
             for size in (32, 24) if small else (min(84, tall * 34 // 100), 48, 34):
                 self.fonts.append(
@@ -241,7 +313,7 @@ class Dashboard:
             )
             track = _box(hero, p, by, self.available, bh, ink, bh)
             track.set_style_bg_opa(50, 0)
-            self.fill = _box(track, 0, 0, 1, bh, digits, bh)
+            self.fill = _box(track, 0, 0, 1, bh, 0xFFDF54 if style == "mobile" else digits, bh)
 
         receive = _box(root, w - p - side, head, side, tall, panel, r)
         self._action(receive, app.qr_clicked_cb)

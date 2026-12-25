@@ -50,7 +50,7 @@ class TestWalletThemes(unittest.TestCase):
         for size in ((320, 240), (240, 320), (800, 480), (1024, 600)):
             self.display.set_resolution(*size)
             DisplayMetrics.set_resolution(*size)
-            for name in ("classic",):
+            for name in ("classic", "clock", "mobile", "piggy-icon", "alby"):
                 app.prefs.values["wallet_style"] = name
                 app.show_wallet_screen()
                 app.display_balance(24880)
@@ -89,7 +89,13 @@ class TestWalletThemes(unittest.TestCase):
         self.assertTrue(app.receive_qr.has_flag(lv.obj.FLAG.HIDDEN))
 
     def test_picker_and_invalid_targets(self):
-        self.assertEqual([key for label, key in options()], ["original", "classic"])
+        designs = [key for label, key in options()]
+        self.assertEqual(designs[:4], ["original", "classic", "clock", "mobile"])
+        self.assertEqual(len(designs), len(set(designs)))
+        for key in designs[1:]:
+            for suffix in ("", "-compact"):
+                with open("apps/com.lightningpiggy.displaywallet/res/themes/" + key + suffix + ".png", "rb") as f:
+                    self.assertEqual(f.read(4), b"\x89PNG")
         for raw in (None, "", "0", "bad", "-12", "1.5", "9" * 20):
             self.assertEqual(target_sats(raw), 0)
         self.assertEqual(target_sats(" 30000 "), 30000)
@@ -151,3 +157,12 @@ class TestWalletThemes(unittest.TestCase):
         view.picker.send_event(lv.EVENT.VALUE_CHANGED, None)
         self.assertEqual(called, [4])
         self.assertEqual(_wallet_names(app.prefs, view.slots)[2], "Pocket money")
+
+    def test_different_designs_in_each_wallet(self):
+        app = self.wallet
+        app.prefs.values.update(wallet_style="classic", nwc_url="demo",
+            wallet_type_2="nwc", nwc_url_2="second", wallet_style_2="tennis")
+        for slot, design in (("1", "classic"), ("2", "tennis"), ("1", "classic")):
+            app.prefs.values["active_wallet_slot"] = slot
+            app.show_wallet_screen()
+            self.assertEqual(design, app.dashboard.design)
