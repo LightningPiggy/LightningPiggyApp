@@ -315,16 +315,19 @@ class Dashboard:
             track.set_style_bg_opa(50, 0)
             self.fill = _box(track, 0, 0, 1, bh, 0xFFDF54 if style == "mobile" else digits, bh)
 
-        receive = _box(root, w - p - side, head, side, tall, panel, r)
+        receive = _box(root, w - p - side, head, side, tall, page)
         self._action(receive, app.qr_clicked_cb)
-        if page == panel:
-            receive.set_style_border_width(1, 0)
-            receive.set_style_border_color(lv.color_hex(line), 0)
         label_h = fine.get_line_height() + p // 3
         self.receive = _label(receive, "", 0, tall - label_h, side, label_h, fine, accent)
         self.receive.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
-        self.qr_size = min(side - 6, tall - label_h - 4)
-        self.qr_pos = (w - p - (side + self.qr_size) // 2, head + 2)
+        # Keep the encoded square and its full quiet zone intact. Round only
+        # the extra white surround, behind the existing clickable QR widget.
+        pad = 3 if small else 6
+        outer = min(side, tall - label_h - 2)
+        left = w - p - (side + outer) // 2
+        self.qr_back = _box(root, left, head, outer, outer, 0xFFFFFF, pad * 3)
+        self.qr_size = outer - 2 * pad
+        self.qr_pos = (left + pad, head + pad)
         self.marker_pos = (p, head // 2)
         start = head + tall
         caption_h = max(22, h * 9 // 100)
@@ -344,6 +347,13 @@ class Dashboard:
         self.history.set_scroll_dir(lv.DIR.VER)
         self.history.set_style_bg_color(lv.color_hex(accent), lv.PART.SCROLLBAR)
         self._action(self.history, app.payments_label_clicked)
+
+    def show_receive(self, available):
+        self.receive.set_text("Receive" if available else "No QR")
+        if available:
+            self.qr_back.remove_flag(lv.obj.FLAG.HIDDEN)
+        else:
+            self.qr_back.add_flag(lv.obj.FLAG.HIDDEN)
 
     def _icon(self, parent, name, size, color):
         icon = lv.image(parent)
