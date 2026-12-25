@@ -109,6 +109,14 @@ class TestCustomiseRows(unittest.TestCase):
         picker.finish()
         _render()
 
+    def test_wallet_style_and_target_follow_the_active_slot(self):
+        self._put(wallet_style="clock", theme_override="dark", active_wallet_slot="2",
+                  savings_target="500", savings_target_2="30000")
+        self._open_customise()
+        self.assertEqual(self._row("Wallet style"), "Clock")
+        self.assertEqual(self._row("Theme"), "Dark")
+        self.assertEqual(self._row("Savings target (sats)"), "30000")
+
     def test_rows_show_the_saved_choices(self):
         self._put(payment_sound="squeal", balance_denomination="btc", theme_override="dark")
         self._open_customise()
