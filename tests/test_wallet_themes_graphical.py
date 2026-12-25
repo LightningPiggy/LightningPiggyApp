@@ -137,6 +137,22 @@ class TestWalletThemes(unittest.TestCase):
         app.show_wallet_screen()
         self.assertIsNone(app.dashboard.picker)
 
+    def test_dashboard_after_launcher_restores_import_path(self):
+        # The launcher removes both the entrypoint module and its temporary
+        # assets path before the splash timer opens the dashboard.
+        import sys
+        path = sys.path[:]
+        entry = sys.modules.pop("displaywallet", None)
+        try:
+            sys.path[:] = [p for p in path if not p.rstrip("/").endswith("/assets")]
+            self.wallet.show_wallet_screen()
+            self.assertEqual(self.wallet.dashboard.design, "classic")
+            self.assertFalse("displaywallet" in sys.modules)
+        finally:
+            sys.path[:] = path
+            if entry is not None:
+                sys.modules["displaywallet"] = entry
+
     def test_multiple_lightning_wallets(self):
         app = self.wallet
         app.prefs.data = app.prefs.values

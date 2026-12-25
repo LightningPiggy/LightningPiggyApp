@@ -12,7 +12,7 @@ App package: `com.lightningpiggy.displaywallet/`.
 
 Connect one Lightning wallet in **Settings → Wallet**. Once set up, **Settings → Add wallet** lets you add another Nostr Wallet Connect (NWC), LNBits or watch-only on-chain wallet. Give each a name. The last wallet you select opens on restart.
 
-Use **Settings → Switch to …** or press BOOT briefly to change wallets. The Classic bike design also has a wallet menu beside the name. Swipe across the balance card to move between wallets. Start away from the screen edges to leave OS gestures available.
+Use **Settings → Switch to …** or press BOOT briefly to change wallets. The wallet menu is beside the name. Swipe across the balance card to move between wallets. Start away from the screen edges to leave OS gestures available.
 
 Only the selected Lightning wallet is monitored. Each wallet has its own cached history, receive QR, savings target and denomination. Combined Balance is available for the original pair of one Lightning wallet and one on-chain wallet. Use read-only credentials for a display device.
 
@@ -20,7 +20,7 @@ Only the selected Lightning wallet is monitored. Each wallet has its own cached 
 
 - [docs/troubleshooting.md](docs/troubleshooting.md) — setup problems and fixes (e.g. the LNbits Pay Link "Invalid URL for LNURL encoding" error on Umbrel).
 - [docs/appearance.md](docs/appearance.md) — theming / appearance.
-- [Wallet designs](docs/themes/README.md) shows the Classic bike card in light and dark mode.
+- [Wallet designs](docs/themes/README.md) shows the Meadow Ride card in light and dark mode.
 - [docs/assets.md](docs/assets.md) — image/asset format rules (indexed-palette PNGs).
 - [docs/dino-easter-egg.md](docs/dino-easter-egg.md) — **handover** for the
   hidden "Lightning Piggy Jump" mini-game (triple-tap the wallet-type indicator

@@ -247,7 +247,7 @@ class DesignPicker(Activity):
 class Dashboard:
     """One view for all styles. DisplayWallet owns the QR, status and wallet data."""
 
-    def __init__(self, app, style, suffix):
+    def __init__(self, app, style, suffix, slots):
         self.app = app
         self.design = style
         self.colors = palette(style)
@@ -269,8 +269,7 @@ class Dashboard:
         prefs = app.prefs
         title = prefs.get_string("hero_name" + suffix) or "Lightning Piggy"
         self.picker = None
-        from displaywallet import _configured_slots
-        self.slots = _configured_slots(prefs)
+        self.slots = slots
         active = int(suffix[1:]) if suffix else 1
         self.slot = self.slots.index(active) if active in self.slots else 0
         self.start = None
