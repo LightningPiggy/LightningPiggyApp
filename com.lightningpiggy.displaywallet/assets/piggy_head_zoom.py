@@ -102,7 +102,7 @@ class HeadZoom:
         self._closeup_dsc = None
         self._closeup_buf = None
         self._in_closeup = False
-        self._hidden = []
+        self._cover = None
         self._player = None
         self._pauses = False
 
@@ -121,8 +121,7 @@ class HeadZoom:
         the first time on an ESP32-S3), so a sound started right after this
         call runs in step with the zoom."""
         if self.is_running:
-            self._restart()
-            return True
+            return self._begin()
         gc.collect()
         if gc.mem_free() < self.memory_needed() + self.SPARE_BYTES:
             print("head zoom: not enough memory")
@@ -131,6 +130,26 @@ class HeadZoom:
         self._scales = zoom_scales(self._screen[0], self._screen[1], self.opening)
         if not self._make_closeup():
             return False
+        return self._begin()
+
+    def _begin(self):
+        """Show the first frame and start the clock. If that fails, nothing
+        is left behind: an invisible box would swallow the next tap, and the
+        next start() would take the zoom for a running one."""
+        self.is_running = True
+        try:
+            if self._box is None:
+                self._make_box()
+            self._restart()
+            if self._timer is None:
+                self._timer = lv.timer_create(self._update, self.FRAME_MS, None)
+        except Exception as e:
+            print(f"head zoom: couldn't start: {e}")
+            self.stop()
+            return False
+        return True
+
+    def _make_box(self):
         # A see-through box over the whole screen: a tap anywhere ends the
         # zoom and doesn't reach the screen below.
         self._box = lv.obj(lv.layer_top())
@@ -141,13 +160,9 @@ class HeadZoom:
         self._box.add_flag(lv.obj.FLAG.CLICKABLE)
         self._box.add_event_cb(self._tapped, lv.EVENT.CLICKED, None)
         self._img = lv.image(self._box)
-        self.is_running = True
-        self._restart()
-        self._timer = lv.timer_create(self._update, self.FRAME_MS, None)
-        return True
 
     def _restart(self):
-        self._show_screen()
+        self._uncover_screen()
         self._in_closeup = False
         self._img.set_src(self.image_src)
         self._img.set_antialias(True)
@@ -172,7 +187,7 @@ class HeadZoom:
         if self._timer:
             self._timer.delete()
             self._timer = None
-        self._show_screen()
+        self._uncover_screen()
         if self._box:
             self._box.delete()
             self._box = None
@@ -197,24 +212,31 @@ class HeadZoom:
             except Exception as e:
                 print(f"head zoom: cache_drop failed: {e}")
 
-    def _hide_screen(self):
-        """Once the close-up covers the screen, hide what is on the screen
-        below, so LVGL doesn't draw it under every frame (it always draws
-        the screen under the top layer). Only its background is left."""
+    def _cover_screen(self):
+        """Once the close-up covers the screen, put a plain sheet over what
+        is on the screen below, so LVGL doesn't draw it under every frame (it
+        always draws the screen under the top layer, but only from the
+        topmost widget that covers it). The widgets themselves stay as they
+        are: hiding them would move the focus of a board with buttons, and
+        undo what the app hides or shows in the meantime."""
         screen = lv.screen_active()
-        for i in range(screen.get_child_count()):
-            child = screen.get_child(i)
-            if not child.has_flag(lv.obj.FLAG.HIDDEN):
-                child.add_flag(lv.obj.FLAG.HIDDEN)
-                self._hidden.append(child)
+        cover = self._cover = lv.obj(screen)
+        cover.add_flag(lv.obj.FLAG.FLOATING)
+        cover.remove_flag(lv.obj.FLAG.SCROLLABLE)
+        cover.remove_flag(lv.obj.FLAG.CLICKABLE)
+        cover.remove_style_all()
+        cover.set_style_bg_opa(lv.OPA.COVER, lv.PART.MAIN)
+        cover.set_size(self._screen[0], self._screen[1])
+        cover.set_pos(-screen.get_style_space_left(lv.PART.MAIN),
+                      -screen.get_style_space_top(lv.PART.MAIN))
 
-    def _show_screen(self):
-        for child in self._hidden:
+    def _uncover_screen(self):
+        cover, self._cover = self._cover, None
+        if cover:
             try:
-                child.remove_flag(lv.obj.FLAG.HIDDEN)
+                cover.delete()
             except Exception:
-                pass  # deleted in the meantime
-        self._hidden = []
+                pass  # deleted together with its screen
 
     def _check_room(self):
         """Raise MemoryError unless there is room to unpack the picture: one
@@ -279,7 +301,7 @@ class HeadZoom:
                 and self._covers_screen(scale)):
             self._in_closeup = True
             self._img.set_src(self._closeup_dsc)
-            self._hide_screen()
+            self._cover_screen()
         if self._in_closeup:
             x = self.closeup[0] * self.CLOSEUP_ZOOM // 2
             y = self.closeup[1] * self.CLOSEUP_ZOOM // 2

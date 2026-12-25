@@ -1,3 +1,4 @@
+import asyncio
 import ssl
 import json
 import time
@@ -286,6 +287,45 @@ def _pubkey_to_hex(pubkey_or_npub):
     return pubkey_or_npub
 
 
+def _make_websocket_stoppable(relay):
+    """Keep the tasks that connect and read this relay's websocket in
+    relay.websocket_tasks, so that they can be cancelled.
+
+    The firmware's WebSocketApp starts its task without keeping it, and has no
+    time limit for connecting. With a server that accepts the connection but
+    never answers, close() doesn't reach that task: it would wait forever and
+    keep one of the few sockets of the ESP32."""
+    ws = getattr(relay, "ws", None)
+    connect_and_run = getattr(ws, "_connect_and_run", None)
+    if connect_and_run is None or hasattr(relay, "websocket_tasks"):
+        return
+    tasks = relay.websocket_tasks = []
+
+    async def stoppable():
+        task = asyncio.current_task()
+        tasks.append(task)
+        try:
+            await connect_and_run()
+        except asyncio.CancelledError:
+            # Closed on purpose: return, so that WebSocketApp cleans up after
+            # itself and ends.
+            if ws.running:
+                raise
+        finally:
+            tasks.remove(task)
+
+    ws._connect_and_run = stoppable
+
+
+def _socket_waited_for(task):
+    """The socket that `task` is waiting to read or write, or None."""
+    io_queue = getattr(getattr(asyncio, "core", None), "_io_queue", None)
+    for reading, writing, sock in getattr(io_queue, "map", {}).values():
+        if reading is task or writing is task:
+            return sock
+    return None
+
+
 class NostrManager:
 
     _instance = None
@@ -489,7 +529,7 @@ class NostrManager:
                 pass
         if self.relay_manager is not None:
             try:
-                await self.relay_manager.close_connections()
+                await self._close_relay_manager(self.relay_manager)
             except Exception as e:
                 logger.warning("NostrManager: error closing connections: %s", e)
         self._main_task = None
@@ -1266,7 +1306,7 @@ class NostrManager:
         retry_s = self.RELAY_CONNECT_RETRY_FIRST_S
         while True:
             self._relay_retry_now = False
-            await self.relay_manager.open_connections({"cert_reqs": ssl.CERT_NONE})
+            await self._open_relay_manager()
             self.connected = False
             nrconnected = 0
 
@@ -1290,7 +1330,7 @@ class NostrManager:
             # Try again later. Going offline ends this loop through stop(),
             # and coming back online starts a new one.
             logger.info("NostrManager: trying the relays again in %s s", retry_s)
-            await self._close_relay_manager()
+            await self._close_relay_manager(self.relay_manager)
             for _ in range(retry_s):
                 if self._relay_retry_now:
                     break
@@ -2004,19 +2044,32 @@ class NostrManager:
         if self._nwc_notification_cb:
             self._nwc_notification_cb({"static_receive_code": lud16})
 
-    async def _close_relay_manager(self):
-        """Close the relay manager's connections before a retry, and cancel
-        any websocket task that outlives the close (as _reconnect_relay does)."""
-        manager = self.relay_manager
+    async def _open_relay_manager(self):
+        """Open the relay manager's connections, so that _close_relay_manager
+        can end each of them at any moment."""
+        for relay in self.relay_manager.relays.values():
+            _make_websocket_stoppable(relay)
+        await self.relay_manager.open_connections({"cert_reqs": ssl.CERT_NONE})
+
+    async def _close_relay_manager(self, manager):
+        """Close the relay manager's connections, and end what outlives the
+        close: close_connections() can fail part-way (it is best-effort per
+        relay), and it doesn't reach a websocket that is still connecting."""
         try:
             await manager.close_connections()
         except Exception as e:
-            logger.warning("NostrManager: close before retry failed: %s", e)
+            logger.warning("NostrManager: closing the relays failed: %s", e)
         for relay in (getattr(manager, 'relays', {}) or {}).values():
-            task = getattr(relay, 'task', None)
-            if task is not None:
+            for task in [getattr(relay, 'task', None)] + getattr(relay, 'websocket_tasks', []):
+                if task is None:
+                    continue
+                # A connection that was made closes its own socket. One that
+                # is still being made leaves it to the garbage collector.
+                sock = None if relay.connected else _socket_waited_for(task)
                 try:
                     task.cancel()
+                    if sock is not None:
+                        sock.close()
                 except Exception:
                     pass
 
@@ -2025,22 +2078,10 @@ class NostrManager:
         logger.warning("NostrManager: watchdog reconnecting relay (silent for %s polls)",
             self._polls_since_last_event)
         old_manager = self.relay_manager
-        try:
-            await old_manager.close_connections()
-        except Exception as e:
-            logger.warning("NostrManager: close during reconnect failed: %s", e)
-
-        # close_connections() can fail part-way (it is best-effort per relay),
-        # leaving websocket tasks alive. Make sure none survive the swap: a
-        # surviving task keeps delivering into its relay's bound pool.
+        # Make sure no websocket task survives the swap: a surviving task
+        # keeps delivering into its relay's bound pool.
+        await self._close_relay_manager(old_manager)
         old_relays = getattr(old_manager, 'relays', {}) or {}
-        for relay in old_relays.values():
-            task = getattr(relay, 'task', None)
-            if task is not None:
-                try:
-                    task.cancel()
-                except Exception:
-                    pass
 
         await TaskManager.sleep(2)
 
@@ -2057,7 +2098,7 @@ class NostrManager:
             self.relay_manager.add_relay(url)
 
         try:
-            await self.relay_manager.open_connections({"cert_reqs": ssl.CERT_NONE})
+            await self._open_relay_manager()
         except Exception as e:
             logger.warning("NostrManager: open_connections during reconnect failed: %s", e)
 
@@ -2098,7 +2139,7 @@ class NostrManager:
             return
 
         logger.info("NostrManager: adding new relays: %s", new_urls)
-        await self.relay_manager.open_connections({"cert_reqs": ssl.CERT_NONE})
+        await self._open_relay_manager()
 
         new_relays = [self.relay_manager.relays[url] for url in new_urls]
         for _ in range(300):

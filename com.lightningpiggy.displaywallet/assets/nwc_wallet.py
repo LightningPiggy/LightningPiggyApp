@@ -193,6 +193,7 @@ class NWCWallet(Wallet):
         super().stop()
         mgr = NostrManager.get_instance()
         mgr.set_nwc_callbacks()
+        mgr.set_error_callback(None)
 
     async def fetch_balance(self):
         NostrManager.get_instance().nwc_fetch_balance()
