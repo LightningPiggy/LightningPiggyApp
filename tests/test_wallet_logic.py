@@ -23,6 +23,7 @@ Usage (from the LightningPiggyApp repo root):
 
 import json
 import sys
+import time
 import unittest
 
 # The MPOS nostr app's boot service can pre-load its own (older)
@@ -34,6 +35,7 @@ for _m in ("nostr_service", "nwc_wallet", "wallet", "payment", "unique_sorted_li
 
 import wallet
 from wallet import Wallet, ensure_lightning_prefix
+import nwc_wallet
 from nwc_wallet import NWCWallet
 
 NWC_URL = (
@@ -129,6 +131,13 @@ class TestHandleNewBalance(unittest.TestCase):
     def tearDown(self):
         wallet.TaskManager = self._orig_tm
 
+    def test_finished_poll_task_cannot_be_reattached(self):
+        class Finished:
+            def done(self):
+                return True
+        self.w._poll_task = Finished()
+        self.assertFalse(self.w.is_running())
+
     def test_first_balance_fires_with_zero_delta_even_when_zero(self):
         # A brand-new empty wallet must still update the UI (show "0").
         self.w.handle_new_balance(0)
@@ -202,6 +211,9 @@ class TestNWCNotifications(unittest.TestCase):
         self._orig_tm = wallet.TaskManager
         self.tm = _RecordingTaskManager()
         wallet.TaskManager = self.tm
+        self.refreshes = 0
+        self.original_manager = nwc_wallet.NostrManager
+        nwc_wallet.NostrManager = self
         self.w = NWCWallet(NWC_URL)
         self.w.slot_key = None  # keep wallet_cache writes out of unit tests
         self.deltas = []
@@ -213,16 +225,40 @@ class TestNWCNotifications(unittest.TestCase):
         self.w.static_receive_code_updated_cb = lambda: self.qr_pings.append(1)
         self.w.poll_success_cb = lambda: self.polls.append(1)
 
+    def get_instance(self):
+        return self
+
+    def nwc_fetch_balance(self):
+        self.refreshes += 1
+
     def tearDown(self):
+        nwc_wallet.NostrManager = self.original_manager
         wallet.TaskManager = self._orig_tm
+
+    def test_resume_wakes_relay_and_requests_both_updates(self):
+        calls = []
+        self.is_running = lambda: True
+        self.configure_nwc = lambda url: calls.append(url)
+        self.nwc_fetch_payments = lambda: calls.append("payments")
+        self.w.request_refresh()
+        self.assertEqual(self.refreshes, 1)
+        self.assertEqual(calls, [NWC_URL, "payments"])
+
+    def test_stop_releases_error_callback(self):
+        self._error_cb = self.w._mgr_error_cb
+        self.set_error_callback = lambda cb: setattr(self, "_error_cb", cb)
+        self.set_nwc_callbacks = lambda: None
+        self.w.stop()
+        self.assertIsNone(self._error_cb)
 
     def test_incoming_with_no_prior_balance(self):
         self.w._mgr_notification_cb({
             "type": "incoming", "amount": 21000,
             "created_at": 1767713767, "description": "Good",
         })
-        self.assertEqual(self.w.last_known_balance, 21)  # 21000 msat -> 21 sats
-        self.assertEqual(self.deltas, [0])  # first balance: delta 0
+        self.assertIsNone(self.w.last_known_balance)
+        self.assertEqual(self.deltas, [21])
+        self.assertEqual(self.refreshes, 1)
         self.assertEqual(len(self.w.payment_list), 1)
         payment = self.w.payment_list.get(0)
         self.assertEqual(payment.amount_sats, 21)
@@ -231,6 +267,20 @@ class TestNWCNotifications(unittest.TestCase):
         # incoming path must NOT schedule a payments refetch — the
         # notification itself carries the payment.
         self.assertEqual(self.tm.created, 0)
+
+    def test_live_payment_before_first_poll_and_replay(self):
+        payment = {"type": "incoming", "amount": 21000, "created_at": 123,
+                   "payment_hash": "a" * 64}
+        self.w._mgr_notification_cb(payment)
+        self.w._mgr_balance_cb(1021)
+        self.w._mgr_notification_cb(payment)
+        self.assertEqual(self.w.last_known_balance, 1021)
+        self.assertEqual(self.deltas, [21, 0])
+        self.assertEqual(self.refreshes, 1)
+        payment["payment_hash"] = "b" * 64
+        self.w._mgr_notification_cb(payment)
+        self.assertEqual(self.w.last_known_balance, 1042)
+        self.assertEqual(self.deltas, [21, 0, 21])
 
     def test_incoming_adds_to_known_balance(self):
         self.w.last_known_balance = 100
@@ -246,19 +296,90 @@ class TestNWCNotifications(unittest.TestCase):
             "type": "incoming", "amount": 1499,
             "created_at": 1767713767, "description": "",
         })
-        self.assertEqual(self.w.last_known_balance, 1)  # round(1.499)
+        self.assertEqual(self.deltas, [1])  # round(1.499)
 
-    def test_outgoing_applies_immediately_as_negative(self):
-        # Since the 0.5.1 outgoing fix, a send mirrors the incoming
-        # branch with a negative amount: balance and list update
-        # immediately instead of waiting for the next poll.
+    def test_early_payment_then_pre_payment_baseline(self):
+        self.w._mgr_notification_cb({"type": "incoming", "amount": 21000,
+                                     "created_at": 123, "payment_hash": "a" * 64})
+        self.w._mgr_balance_cb(1000)
+        self.w._mgr_balance_cb(1021)
+        self.assertEqual(self.deltas, [21, 0, 0])
+        self.assertEqual(self.w.last_known_balance, 1021)
+        self.w._mgr_balance_cb(1042)
+        self.assertEqual(self.deltas[-1], 21)
+
+    def test_a_payment_the_poll_brought_first_is_counted_once(self):
+        self.w._mgr_balance_cb(1000)
+        self.w._mgr_balance_cb(1021)
+        payment = {"type": "incoming", "amount": 21000, "created_at": 123,
+                   "payment_hash": "a" * 64, "description": "test"}
+        self.w._mgr_notification_cb(payment)
+        self.assertEqual(self.w.last_known_balance, 1021)
+        self.assertEqual(self.deltas, [0, 21])
+        self.assertEqual(len(self.w.payment_list), 1)
+        self.assertEqual(self.refreshes, 1)
+        # The next payment of the same amount counts again.
+        payment["payment_hash"] = "b" * 64
+        self.w._mgr_notification_cb(payment)
+        self.assertEqual(self.w.last_known_balance, 1042)
+        self.assertEqual(self.deltas, [0, 21, 21])
+
+    def test_another_amount_or_an_old_poll_does_not_hide_a_payment(self):
+        self.w.last_known_balance = 1000
+        self.w._mgr_balance_cb(1021)
+        self.w._mgr_notification_cb({"type": "incoming", "amount": 5000, "created_at": 1,
+                                     "payment_hash": "c" * 64, "description": ""})
+        self.assertEqual(self.w.last_known_balance, 1026)
+        self.w._polled_gain = (21, time.ticks_add(time.ticks_ms(), -10001))
+        self.w._mgr_notification_cb({"type": "incoming", "amount": 21000, "created_at": 2,
+                                     "payment_hash": "d" * 64, "description": ""})
+        self.assertEqual(self.w.last_known_balance, 1047)
+
+    def test_refresh_before_the_relay_connects_is_not_an_error(self):
+        asked = []
+
+        class NotReady:
+            def get_instance(self):
+                return self
+
+            def is_running(self):
+                return True
+
+            def configure_nwc(self, url):
+                pass
+
+            def nwc_fetch_balance(self):
+                asked.append("balance")
+                raise RuntimeError("Relay manager is not ready yet")
+
+            def nwc_fetch_payments(self):
+                asked.append("payments")
+                raise RuntimeError("Relay manager is not ready yet")
+
+        nwc_wallet.NostrManager = NotReady()
+        self.w.request_refresh()
+        self.assertEqual(asked, ["balance", "payments"])
+
+    def test_outgoing_after_poll_never_celebrates_a_correction(self):
+        self.w.last_known_balance = 1000
+        self.w._mgr_balance_cb(979)
+        self.w._mgr_notification_cb({"type": "outgoing", "amount": 21000,
+                                     "created_at": 123, "description": "test"})
+        self.assertEqual(self.w.last_known_balance, 979)
+        self.w._mgr_balance_cb(979)
+        self.assertEqual(self.deltas, [-21])
+        self.assertEqual(self.refreshes, 1)
+        self.assertEqual(self.w.payment_list.get(0).amount_sats, -21)
+
+    def test_outgoing_updates_list_and_requests_authoritative_balance(self):
         self.w.last_known_balance = 100
         self.w._mgr_notification_cb({
             "type": "outgoing", "amount": 5000,
             "created_at": 1767713767, "description": "",
         })
-        self.assertEqual(self.w.last_known_balance, 95)
-        self.assertEqual(self.deltas, [-5])
+        self.assertEqual(self.w.last_known_balance, 100)
+        self.assertEqual(self.refreshes, 1)
+        self.assertEqual(self.deltas, [])
         self.assertEqual(len(self.w.payment_list), 1)
         self.assertEqual(self.w.payment_list.get(0).amount_sats, -5)
         self.assertEqual(self.polls, [1])

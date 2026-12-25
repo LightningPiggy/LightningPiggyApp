@@ -50,6 +50,10 @@ class _RecordingWallet:
     payment_list = None
     running = False
     fail = False
+    refreshes = 0
+
+    def request_refresh(self):
+        self.refreshes += 1
 
     def __init__(self, *args, **kwargs):
         if self.fail:
@@ -392,6 +396,69 @@ class TestSwitching(_Case):
         d.went_offline()
         self.assertEqual(d.shown(), _n(LIGHTNING + ONCHAIN) + " sats")
         self.assertEqual(LOG, [])
+
+    def test_reopening_uses_one_session_without_a_second_celebration(self):
+        alerts = displaywallet.piggy_notifications
+        try:
+            d = self._display(combined="off", background_payments="notify")
+            active = d.wallet
+            active.report(1000)
+            d._leave_wallet()
+            self.assertIsNone(d.wallet)
+            self.assertTrue(active.is_running())
+            active.last_known_balance = 1021
+            reopened = self._display(combined="off", background_payments="notify")
+            self.assertIs(reopened.wallet, active)
+            self.assertEqual(reopened.shown(), _n(1021) + " sats")
+            self.assertEqual(reopened.celebrations, 0)
+            self.assertEqual(LOG, [("start", "nwc", False)])
+        finally:
+            alerts.stop()
+
+    def test_reopening_preserves_stale_time_and_requests_refresh(self):
+        d = self._display(combined="off", background_payments="notify")
+        d.wallet.report(1000)
+        old = int(time.time()) - 3 * 3600
+        CACHE[d.wallet.slot_key] = (1000, old)
+        d._leave_wallet()
+        reopened = self._display(combined="off", background_payments="notify")
+        self.assertEqual(reopened._last_success_ts, old)
+        self.assertEqual(reopened.stale_level, "error")
+        self.assertEqual(reopened.wallet.refreshes, 1)
+        self.assertEqual(reopened.celebrations, 0)
+
+    def test_reopening_before_first_balance_shows_connecting(self):
+        d = self._display(combined="off", background_payments="notify")
+        d._leave_wallet()
+        reopened = self._display(combined="off", background_payments="notify")
+        self.assertIn("Connecting to nwc", reopened.payments_label.text)
+        self.assertEqual(reopened.wallet.refreshes, 1)
+
+    def test_monitoring_survives_settings_and_wifi_drop(self):
+        for destination in (MainSettingsActivity, None):
+            d = self._display(combined="off", background_payments="notify")
+            active = d.wallet
+            try:
+                if destination:
+                    d.destination = destination
+                    d.onPause(None)
+                else:
+                    d.went_offline()
+                self.assertIsNone(d.wallet)
+                self.assertTrue(active.is_running())
+                d.went_online()
+                self.assertIs(d.wallet, active)
+                self.assertEqual(active.refreshes, 1)
+            finally:
+                displaywallet.piggy_notifications.stop()
+
+    def test_combined_preserves_the_other_cached_amount_before_first_poll(self):
+        d = self._display()
+        d.wallet.report(1000)
+        d._other_balance = 500
+        d._other_balance_updated_cb(21)
+        self.assertEqual(d._other_balance, 500)
+        self.assertEqual(d.celebrations, 0)
 
     def test_leaving_the_app_stops_both(self):
         for destination, stopped in ((None, True), (MainSettingsActivity, False)):

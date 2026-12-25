@@ -19,6 +19,7 @@ from nwc_wallet import NWCWallet
 from onchain_wallet import OnchainWallet
 from wallet import ensure_lightning_prefix
 import piggy_scan_checks
+import piggy_notifications
 
 def _apply_screen_theme(screen):
     """Force an explicit screen bg that matches the app's main display colour —
@@ -569,6 +570,38 @@ def _pick_payment_sound(setting, choice=None, release=None):
     return (_SOUND_DIR + name) if name else None
 
 
+def _background_oink():
+    """An explicit opt-in, independent of the foreground sound picker."""
+    TaskManager.create_task(_oink_when_quiet())
+
+
+async def _oink_when_quiet():
+    """Three oinks, unless something else keeps playing. On a board with both
+    a buzzer and a speaker, MicroPythonOS plays its own short tune for the
+    notification: it has just been started in another thread, so give it a
+    moment to begin and then let it finish."""
+    from mpos import AudioManager
+    try:
+        path = _pick_payment_sound("oink")
+        output = _payment_sound_output(AudioManager)
+        if not (output and output.kind == "i2s" and path):
+            return
+        # An alert must not interrupt another app or fight the OS buzzer.
+        active = getattr(AudioManager, "get_active_player", None)
+        for _ in range(15):
+            await TaskManager.sleep(0.2)
+            if not (active and active()):
+                break
+        else:
+            return
+        player = AudioManager.player(file_path=path, output=output,
+                                     stream_type=AudioManager.STREAM_NOTIFICATION)
+        player.set_repeat(3)
+        player.start()
+    except Exception as e:
+        print("Payment sound unavailable:", type(e).__name__)
+
+
 def _slot_suffix(slot):
     """Suffix appended to per-slot pref keys: '' for slot 1 (preserves
     backward-compat with single-wallet builds — slot 1 keeps using
@@ -979,6 +1012,13 @@ class CustomiseSettingsActivity(SettingsActivity):
             payment_sound_setting,
             payment_animation_setting,
         ]
+        if piggy_notifications.NotificationManager is not None:
+            self.settings.append({
+                "title": "Background Payments", "key": "background_payments",
+                "ui": "radiobuttons", "ui_options": piggy_notifications.OPTIONS,
+                "changed_callback": callbacks.get("background_payments"),
+                "default_value": "off",
+            })
         screen = lv.obj()
         screen.set_style_pad_all(DisplayMetrics.pct_of_width(2), lv.PART.MAIN)
         screen.set_flex_flow(lv.FLEX_FLOW.COLUMN)
@@ -1736,6 +1776,8 @@ class DisplayWallet(Activity):
     _custom_hero = None  # the user's own hero image while it shows (load_hero_image)
     receive_qr_data = None
     destination = None
+    # The full-screen QR covers this screen and payment alerts are on.
+    _behind_qr = False
     receive_qr_pct_of_display = 30 # could be a setting
     # balance denomination is now stored in prefs as "balance_denomination"
     # Default cycle position 1 → font_montserrat_16, matching the visible
@@ -2290,6 +2332,8 @@ class DisplayWallet(Activity):
 
     def onResume(self, main_screen):
         super().onResume(main_screen)
+        self._behind_qr = False
+        piggy_notifications.clear()
         # Start — or re-attach — the ESP32 BOOT-button watcher (short press
         # swaps the active wallet, long press opens Settings; no-op on
         # desktop builds without machine.Pin). This is the only call site:
@@ -2313,7 +2357,8 @@ class DisplayWallet(Activity):
         # for up to 15 seconds, which is exactly the "old balance lingers for
         # seconds after wallet switch" symptom.
         config_changed_old_wallet = None
-        if self.splash_shown and self.wallet and self.wallet.is_running():
+        if self.splash_shown and ((self.wallet and self.wallet.is_running())
+                                  or getattr(self, "_monitoring", False)):
             _current_key = self._wallet_config_key()
             if getattr(self, '_active_wallet_key', None) != _current_key:
                 # Log only the wallet_type transition, NOT the full key tuples —
@@ -2325,7 +2370,11 @@ class DisplayWallet(Activity):
                 print("wallet config changed ({} -> {}) — restarting wallet".format(
                     _prev_type, _new_type))
                 config_changed_old_wallet = self.wallet
-                config_changed_old_wallet.stop()
+                if config_changed_old_wallet:
+                    config_changed_old_wallet.stop()
+                else:
+                    config_changed_old_wallet = piggy_notifications.stop()
+                self._monitoring = False
                 self._stop_other_wallet()
                 self.wallet = None
                 self._active_wallet_key = None
@@ -2366,7 +2415,8 @@ class DisplayWallet(Activity):
             # First launch: show splash for 2 seconds, then proceed
             self.splash_shown = True
             self.splash_container.remove_flag(lv.obj.FLAG.HIDDEN)
-            lv.timer_create(self._splash_done, 2000, None).set_repeat_count(1)
+            self._splash_timer = lv.timer_create(self._splash_done, 2000, None)
+            self._splash_timer.set_repeat_count(1)
         else:
             # Returning from settings or other activity
             self._update_hero_image()
@@ -2494,10 +2544,23 @@ class DisplayWallet(Activity):
 
     def onPause(self, main_screen):
         leaving_app = self.destination not in (FullscreenQR, MainSettingsActivity)
-        if self.wallet and leaving_app:
-            self.wallet.stop() # don't stop the wallet for fullscreen QR or settings
-        if leaving_app:
+        if leaving_app and getattr(self, "_splash_timer", None) is not None:
+            # Do not let a paused screen claim a background wallet.
+            self._splash_timer.delete()
+            self._splash_timer = None
+            self.splash_container.add_flag(lv.obj.FLAG.HIDDEN)
+        # Settings or the full-screen QR can go straight to another app
+        # without the main screen ever getting a second onPause.
+        monitor = self.prefs.get_string("background_payments", "off") in ("notify", "oink")
+        # A payment closes the full-screen QR and is celebrated, so there the
+        # wallet stays with this screen (see balance_updated_cb).
+        self._behind_qr = monitor and self.destination == FullscreenQR
+        hand_over = leaving_app or (monitor and not self._behind_qr)
+        if self.wallet and hand_over:
+            self._leave_wallet()
+        if hand_over:
             self._stop_other_wallet()
+        if leaving_app:
             # The zoom covers the whole screen, so it must not follow the
             # user out of the app.
             if self.head_zoom:
@@ -2513,7 +2576,25 @@ class DisplayWallet(Activity):
         cm = ConnectivityManager.get()
         cm.unregister_callback(self.network_changed)
 
+    def _on_background_changed(self, setting):
+        piggy_notifications.change(setting, _background_oink)
+        if setting in ("notify", "oink") and self.wallet and self.wallet.is_running():
+            self._leave_wallet()
+            self._stop_other_wallet()
+
+    def _leave_wallet(self):
+        setting = self.prefs.get_string("background_payments", "off")
+        if setting != "off" and getattr(self, "_active_wallet_key", None) != self._wallet_config_key():
+            setting = "off"
+        if piggy_notifications.leave(self.wallet, setting, _background_oink):
+            self._monitoring = True
+            self.wallet = None
+
     def onDestroy(self, main_screen):
+        # Home from settings/QR can destroy the wallet without another pause.
+        if self.wallet and self.wallet.is_running():
+            self._leave_wallet()
+        self._stop_other_wallet()
         # Stop the BOOT button watcher (its task checks
         # self._boot_button_keep_running every 50 ms, so this will exit on
         # the next tick — no hard kill needed).
@@ -2931,6 +3012,7 @@ class DisplayWallet(Activity):
         slot, s = self._active_slot_and_suffix()
         wallet_type = self.prefs.get_string("wallet_type" + s)
         if not wallet_type:
+            piggy_notifications.stop()
             self.show_welcome_screen()
             return # nothing is configured, nothing to do
         self.show_wallet_screen()
@@ -2942,6 +3024,47 @@ class DisplayWallet(Activity):
         # last-known data immediately. Fingerprint mismatch (config change)
         # returns nothing painted and we fall through to the spinner.
         painted_from_cache = self._paint_from_cache(wallet_type, slot)
+        if self.prefs.get_string("background_payments", "off") not in ("notify", "oink"):
+            piggy_notifications.stop()
+        self._monitoring = False
+        resumed = piggy_notifications.take(
+            wallet_cache.compute_slot_key(wallet_type, slot),
+            wallet_cache.compute_fingerprints(wallet_type, self.prefs, slot=slot))
+        if resumed is not None:
+            self.wallet = resumed
+            self._active_wallet_key = self._wallet_config_key()
+            resumed.balance_updated_cb = self.balance_updated_cb
+            resumed.payments_updated_cb = self.redraw_payments_cb
+            resumed.static_receive_code_updated_cb = self.redraw_static_receive_code_cb
+            resumed.error_cb = self.error_cb
+            resumed.poll_success_cb = self._note_successful_update
+            self._update_wallet_type_indicator()
+            self.redraw_static_receive_code_cb()
+            # Restoring a session is not a successful network poll. In
+            # particular, do not advance the cached last-success timestamp.
+            if resumed.last_known_balance is not None:
+                self.display_balance(resumed.last_known_balance)
+            elif getattr(self, "_last_balance", None) is None:
+                self._show_connecting(wallet_type)
+            if resumed.payment_list:
+                self.payments_label.set_text(str(resumed.payment_list))
+            elif resumed.last_known_balance is not None:
+                self.payments_label.set_text("Connected.\nNo payments yet.")
+            last = getattr(resumed, "last_poll_success", None)
+            if last is not None:
+                self._last_success_ts = last
+            self._refresh_stale_indicator()
+            count = self._payments_to_show()
+            if resumed.PAYMENTS_TO_SHOW != count:
+                resumed.payments_refetch_wanted = count > resumed.PAYMENTS_TO_SHOW
+                resumed.PAYMENTS_TO_SHOW = count
+            try:
+                resumed.request_refresh()
+            except Exception as e:
+                self.error_cb(e)
+            self._sync_other_wallet()
+            piggy_notifications.clear()
+            return
         if wallet_type == "lnbits":
             try:
                 self.wallet = LNBitsWallet(
@@ -3004,9 +3127,7 @@ class DisplayWallet(Activity):
         # wallet's icon during a slot/type switch).
         self._update_wallet_type_indicator()
         if not painted_from_cache and not (hasattr(self, '_last_balance') and self._last_balance):
-            self.balance_label.set_text(lv.SYMBOL.REFRESH)
-            self.balance_unit_label.set_text("")
-            self.payments_label.set_text(f"\nConnecting to {wallet_type} backend.\n\nIf this takes too long, it might be down or something's wrong with the settings.")
+            self._show_connecting(wallet_type)
         # by now, self.wallet can be assumed
         self.wallet.start(self.balance_updated_cb, self.redraw_payments_cb, self.redraw_static_receive_code_cb, self.error_cb)
         # Hook the per-poll success signal so the stale indicator resets
@@ -3015,6 +3136,11 @@ class DisplayWallet(Activity):
         # stable for existing callers; DisplayWallet attaches it after.
         self.wallet.poll_success_cb = self._note_successful_update
         self._sync_other_wallet()
+
+    def _show_connecting(self, wallet_type):
+        self.balance_label.set_text(lv.SYMBOL.REFRESH)
+        self.balance_unit_label.set_text("")
+        self.payments_label.set_text(f"\nConnecting to {wallet_type} backend.\n\nIf this takes too long, it might be down or something's wrong with the settings.")
 
     # ---- Combined Balance ----------------------------------------------------
 
@@ -3086,7 +3212,7 @@ class DisplayWallet(Activity):
         """The other wallet's balance is known or changed: redraw the sum. No
         confetti or sound: those belong to the wallet on screen, whose
         payments list shows what came in."""
-        if self._other_wallet is None:
+        if self._other_wallet is None or self._other_wallet.last_known_balance is None:
             return
         self._other_balance = self._other_wallet.last_known_balance
         if hasattr(self, '_last_balance'):
@@ -3101,16 +3227,25 @@ class DisplayWallet(Activity):
         self._refresh_stale_indicator()
 
     def went_offline(self):
+        monitor = self.prefs.get_string("background_payments", "off") in ("notify", "oink")
+        if not monitor:
+            piggy_notifications.stop()
         # Check the ACTIVE slot's wallet_type, not slot 1's: a user with slot 2
         # active but slot 1 unconfigured would otherwise see the welcome
         # screen instead of the offline message. Mirrors went_online's pattern.
         slot, s = self._active_slot_and_suffix()
         wallet_type = self.prefs.get_string("wallet_type" + s)
         if not wallet_type:
+            piggy_notifications.stop()
             self.show_welcome_screen()
             return
         if self.wallet:
-            self.wallet.stop()
+            # Keep the existing retry loop available if Home is pressed
+            # before Wi-Fi recovers. No new wallet is created offline.
+            if monitor and self.wallet.is_running():
+                self._leave_wallet()
+            else:
+                self.wallet.stop()
         self._stop_other_wallet()
         self._sync_other_wallet(run=False)
         if hasattr(self, '_last_balance'):
@@ -3189,6 +3324,7 @@ class DisplayWallet(Activity):
         means there's no cross-wallet leakage: if the user switched
         wallet_type or changed credentials since the last run, the
         fingerprint won't match and the cache returns empty."""
+        self._splash_timer = None
         WidgetAnimator.hide_widget(self.splash_container, duration=500)
         cm = ConnectivityManager.get()
         self.network_changed(cm.is_online())
@@ -3685,6 +3821,14 @@ class DisplayWallet(Activity):
 
         if self.fullscreenqr.has_foreground():
             self.fullscreenqr.finish()
+        elif self._behind_qr and sats_added > 0 and self.wallet:
+            # Another app was opened from the full-screen QR: alert there.
+            self._behind_qr = False
+            self._leave_wallet()
+            self._stop_other_wallet()
+            if self.wallet is None:
+                piggy_notifications.received(sats_added)
+                return
 
         if sats_added > 0:
             self._celebrate_payment()
@@ -3855,7 +3999,8 @@ class DisplayWallet(Activity):
             {"title": "Customise", "key": "customise", "ui": "activity",
              "activity_class": CustomiseSettingsActivity,
              "placeholder": "Balance denomination, hero image, payment sound and animation",
-             "_callbacks": {"denomination": self._on_denomination_changed, "hero_image": self._on_hero_image_changed, "hero_name": self._on_hero_name_changed, "payments_to_show": self._on_payments_to_show_changed, "payment_sound": self._on_payment_sound_changed, "payment_animation": self._on_payment_animation_changed}},
+             "_callbacks": {"background_payments": self._on_background_changed,
+                            "denomination": self._on_denomination_changed, "hero_image": self._on_hero_image_changed, "hero_name": self._on_hero_name_changed, "payments_to_show": self._on_payments_to_show_changed, "payment_sound": self._on_payment_sound_changed, "payment_animation": self._on_payment_animation_changed}},
             {"title": "Screen Lock", "key": "screen_lock", "activity_class": True,
              "placeholder": _screen_lock_label(self.prefs),
              "_label": _screen_lock_label},

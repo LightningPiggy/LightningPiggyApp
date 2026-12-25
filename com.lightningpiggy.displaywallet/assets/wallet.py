@@ -1,4 +1,5 @@
 import asyncio
+import time
 import json
 
 from mpos import TaskManager
@@ -108,6 +109,13 @@ class Wallet:
     def __init__(self):
         self.last_known_balance = None
         self.payment_list = UniqueSortedList()
+        self._poll_task = None
+        self.refresh_requested = False
+        self.last_poll_success = None
+
+    def request_refresh(self):
+        # Wake the single poll loop rather than opening a parallel socket.
+        self.refresh_requested = True
 
     def __str__(self):
         # The class name IS the wallet-type name ("LNBitsWallet",
@@ -126,6 +134,7 @@ class Wallet:
             return
         # Refresh last_updated in the cache so offline-resume shows
         # correct age, without rewriting balance/payments/QR.
+        self.last_poll_success = time.time()
         self._save_cache()
         if self.poll_success_cb:
             self.poll_success_cb()
@@ -143,7 +152,7 @@ class Wallet:
             **kwargs,
         )
 
-    def handle_new_balance(self, new_balance, fetchPaymentsIfChanged=True):
+    def handle_new_balance(self, new_balance, fetchPaymentsIfChanged=True, already_notified=False):
         if not self.keep_running or new_balance is None:
             return
 
@@ -167,7 +176,7 @@ class Wallet:
             self._save_cache(balance=new_balance)
             print("Calling balance_updated_cb")
             if self.balance_updated_cb:
-                self.balance_updated_cb(sats_added)
+                self.balance_updated_cb(0 if already_notified else sats_added)
             if fetchPaymentsIfChanged:
                 print("Refreshing payments...")
                 self.payments_refetch_wanted = False
@@ -233,7 +242,7 @@ class Wallet:
         self.payments_updated_cb = payments_updated_cb
         self.static_receive_code_updated_cb = static_receive_code_updated_cb
         self.error_cb = error_cb
-        TaskManager.create_task(self.async_wallet_manager_task())
+        self._poll_task = TaskManager.create_task(self.async_wallet_manager_task())
 
     def stop(self):
         """Signal the wallet to stop. Subclasses with async resources should
@@ -241,7 +250,7 @@ class Wallet:
         self.keep_running = False
 
     def is_running(self):
-        return self.keep_running
+        return self.keep_running and (self._poll_task is None or not self._poll_task.done())
 
     def is_stopped(self):
         """True once stop() has been called AND any async teardown has
