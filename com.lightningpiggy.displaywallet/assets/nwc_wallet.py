@@ -70,6 +70,7 @@ class NWCWallet(Wallet):
         super().__init__()
         self._recent_receipts = []
         self._early_receipt = None
+        self._polled_gain = None
         self._payments_to_show_value = 21
         self.nwc_url = nwc_url
         if not nwc_url:
@@ -127,7 +128,11 @@ class NWCWallet(Wallet):
         # The same URL wakes the relay retry without duplicating connections.
         mgr.configure_nwc(self.nwc_url)
         self._request_balance()
-        mgr.nwc_fetch_payments()
+        try:
+            mgr.nwc_fetch_payments()
+        except Exception as e:
+            # Not connected yet: the first poll asks for both.
+            print("NWC payments refresh unavailable:", type(e).__name__)
 
     def _mgr_error_cb(self, message):
         self.handle_error(message)
@@ -144,8 +149,23 @@ class NWCWallet(Wallet):
             announced = (new_balance is not None and
                          new_balance - self.last_known_balance == amount and
                          0 <= time.ticks_diff(time.ticks_ms(), at) < 10000)
+        before = self.last_known_balance
         self.handle_new_balance(new_balance, already_notified=announced)
+        if (not announced and before is not None and new_balance is not None
+                and new_balance > before):
+            self._polled_gain = (new_balance - before, time.ticks_ms())
         self.notify_poll_success()
+
+    def _counted_by_poll(self, amount):
+        """True if a balance reply already brought this payment, so that its
+        own notification doesn't add and announce it a second time."""
+        if self._polled_gain is None:
+            return False
+        gain, at = self._polled_gain
+        if gain != amount or not 0 <= time.ticks_diff(time.ticks_ms(), at) < 10000:
+            return False
+        self._polled_gain = None
+        return True
 
     def _count_balance_reply(self):
         """Count a balance reply that came without a list reply since the
@@ -225,6 +245,9 @@ class NWCWallet(Wallet):
                     previous = self._early_receipt[0] if self._early_receipt else 0
                     self._early_receipt = (previous + amount, time.ticks_ms())
                     self.balance_updated_cb(amount)
+                self._request_balance()
+            elif self._counted_by_poll(amount):
+                # Ask again, in case this is a second payment of that amount.
                 self._request_balance()
             else:
                 self._early_receipt = None

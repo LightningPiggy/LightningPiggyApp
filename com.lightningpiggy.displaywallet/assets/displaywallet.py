@@ -572,16 +572,34 @@ def _pick_payment_sound(setting, choice=None, release=None):
 
 def _background_oink():
     """An explicit opt-in, independent of the foreground sound picker."""
+    TaskManager.create_task(_oink_when_quiet())
+
+
+async def _oink_when_quiet():
+    """Three oinks, unless something else keeps playing. On a board with both
+    a buzzer and a speaker, MicroPythonOS plays its own short tune for the
+    notification: it has just been started in another thread, so give it a
+    moment to begin and then let it finish."""
     from mpos import AudioManager
-    path = _pick_payment_sound("oink")
-    output = _payment_sound_output(AudioManager)
-    # An alert must not interrupt another app or fight the OS buzzer.
-    active = getattr(AudioManager, "get_active_player", None)
-    if output and output.kind == "i2s" and path and not (active and active()):
+    try:
+        path = _pick_payment_sound("oink")
+        output = _payment_sound_output(AudioManager)
+        if not (output and output.kind == "i2s" and path):
+            return
+        # An alert must not interrupt another app or fight the OS buzzer.
+        active = getattr(AudioManager, "get_active_player", None)
+        for _ in range(15):
+            await TaskManager.sleep(0.2)
+            if not (active and active()):
+                break
+        else:
+            return
         player = AudioManager.player(file_path=path, output=output,
                                      stream_type=AudioManager.STREAM_NOTIFICATION)
         player.set_repeat(3)
         player.start()
+    except Exception as e:
+        print("Payment sound unavailable:", type(e).__name__)
 
 
 def _slot_suffix(slot):
@@ -1758,6 +1776,8 @@ class DisplayWallet(Activity):
     _custom_hero = None  # the user's own hero image while it shows (load_hero_image)
     receive_qr_data = None
     destination = None
+    # The full-screen QR covers this screen and payment alerts are on.
+    _behind_qr = False
     receive_qr_pct_of_display = 30 # could be a setting
     # balance denomination is now stored in prefs as "balance_denomination"
     # Default cycle position 1 → font_montserrat_16, matching the visible
@@ -2312,6 +2332,7 @@ class DisplayWallet(Activity):
 
     def onResume(self, main_screen):
         super().onResume(main_screen)
+        self._behind_qr = False
         piggy_notifications.clear()
         # Start — or re-attach — the ESP32 BOOT-button watcher (short press
         # swaps the active wallet, long press opens Settings; no-op on
@@ -2531,9 +2552,13 @@ class DisplayWallet(Activity):
         # Settings or the full-screen QR can go straight to another app
         # without the main screen ever getting a second onPause.
         monitor = self.prefs.get_string("background_payments", "off") in ("notify", "oink")
-        if self.wallet and (leaving_app or monitor):
+        # A payment closes the full-screen QR and is celebrated, so there the
+        # wallet stays with this screen (see balance_updated_cb).
+        self._behind_qr = monitor and self.destination == FullscreenQR
+        hand_over = leaving_app or (monitor and not self._behind_qr)
+        if self.wallet and hand_over:
             self._leave_wallet()
-        if leaving_app or monitor:
+        if hand_over:
             self._stop_other_wallet()
         if leaving_app:
             # The zoom covers the whole screen, so it must not follow the
@@ -3796,6 +3821,14 @@ class DisplayWallet(Activity):
 
         if self.fullscreenqr.has_foreground():
             self.fullscreenqr.finish()
+        elif self._behind_qr and sats_added > 0 and self.wallet:
+            # Another app was opened from the full-screen QR: alert there.
+            self._behind_qr = False
+            self._leave_wallet()
+            self._stop_other_wallet()
+            if self.wallet is None:
+                piggy_notifications.received(sats_added)
+                return
 
         if sats_added > 0:
             self._celebrate_payment()

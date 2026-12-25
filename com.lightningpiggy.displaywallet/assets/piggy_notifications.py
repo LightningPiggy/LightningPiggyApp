@@ -50,7 +50,7 @@ def change(setting, play_oink):
         _play_oink = play_oink if setting == "oink" else None
 
 
-def _received(delta):
+def received(delta):
     if delta <= 0 or _wallet is None or not _current():
         return
     try:
@@ -86,7 +86,7 @@ def leave(wallet, setting, play_oink):
         mpos.TaskManager.create_task(_watch_install(_watch))
     _wallet = wallet
     _play_oink = play_oink if setting == "oink" else None
-    wallet.balance_updated_cb = _received
+    wallet.balance_updated_cb = received
     wallet.payments_updated_cb = None
     wallet.static_receive_code_updated_cb = None
     wallet.error_cb = None

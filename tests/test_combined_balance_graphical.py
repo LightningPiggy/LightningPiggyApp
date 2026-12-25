@@ -434,8 +434,8 @@ class TestSwitching(_Case):
         self.assertIn("Connecting to nwc", reopened.payments_label.text)
         self.assertEqual(reopened.wallet.refreshes, 1)
 
-    def test_monitoring_survives_settings_qr_and_wifi_drop(self):
-        for destination in (MainSettingsActivity, displaywallet.FullscreenQR, None):
+    def test_monitoring_survives_settings_and_wifi_drop(self):
+        for destination in (MainSettingsActivity, None):
             d = self._display(combined="off", background_payments="notify")
             active = d.wallet
             try:

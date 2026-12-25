@@ -23,6 +23,7 @@ Usage (from the LightningPiggyApp repo root):
 
 import json
 import sys
+import time
 import unittest
 
 # The MPOS nostr app's boot service can pre-load its own (older)
@@ -306,6 +307,58 @@ class TestNWCNotifications(unittest.TestCase):
         self.assertEqual(self.w.last_known_balance, 1021)
         self.w._mgr_balance_cb(1042)
         self.assertEqual(self.deltas[-1], 21)
+
+    def test_a_payment_the_poll_brought_first_is_counted_once(self):
+        self.w._mgr_balance_cb(1000)
+        self.w._mgr_balance_cb(1021)
+        payment = {"type": "incoming", "amount": 21000, "created_at": 123,
+                   "payment_hash": "a" * 64, "description": "test"}
+        self.w._mgr_notification_cb(payment)
+        self.assertEqual(self.w.last_known_balance, 1021)
+        self.assertEqual(self.deltas, [0, 21])
+        self.assertEqual(len(self.w.payment_list), 1)
+        self.assertEqual(self.refreshes, 1)
+        # The next payment of the same amount counts again.
+        payment["payment_hash"] = "b" * 64
+        self.w._mgr_notification_cb(payment)
+        self.assertEqual(self.w.last_known_balance, 1042)
+        self.assertEqual(self.deltas, [0, 21, 21])
+
+    def test_another_amount_or_an_old_poll_does_not_hide_a_payment(self):
+        self.w.last_known_balance = 1000
+        self.w._mgr_balance_cb(1021)
+        self.w._mgr_notification_cb({"type": "incoming", "amount": 5000, "created_at": 1,
+                                     "payment_hash": "c" * 64, "description": ""})
+        self.assertEqual(self.w.last_known_balance, 1026)
+        self.w._polled_gain = (21, time.ticks_add(time.ticks_ms(), -10001))
+        self.w._mgr_notification_cb({"type": "incoming", "amount": 21000, "created_at": 2,
+                                     "payment_hash": "d" * 64, "description": ""})
+        self.assertEqual(self.w.last_known_balance, 1047)
+
+    def test_refresh_before_the_relay_connects_is_not_an_error(self):
+        asked = []
+
+        class NotReady:
+            def get_instance(self):
+                return self
+
+            def is_running(self):
+                return True
+
+            def configure_nwc(self, url):
+                pass
+
+            def nwc_fetch_balance(self):
+                asked.append("balance")
+                raise RuntimeError("Relay manager is not ready yet")
+
+            def nwc_fetch_payments(self):
+                asked.append("payments")
+                raise RuntimeError("Relay manager is not ready yet")
+
+        nwc_wallet.NostrManager = NotReady()
+        self.w.request_refresh()
+        self.assertEqual(asked, ["balance", "payments"])
 
     def test_outgoing_after_poll_never_celebrates_a_correction(self):
         self.w.last_known_balance = 1000

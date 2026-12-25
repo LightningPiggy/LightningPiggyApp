@@ -1,4 +1,5 @@
 """Payment callbacks outlive the screen only when explicitly requested."""
+import asyncio
 import unittest
 import mpos
 import displaywallet
@@ -146,15 +147,19 @@ class TestBackgroundPayments(unittest.TestCase):
         try:
             mpos.AudioManager = Audio()
             mpos.AudioManager.get_active_player = lambda: True
-            displaywallet._background_oink()
+            asyncio.run(displaywallet._oink_when_quiet())
             self.assertEqual(calls, [])
             mpos.AudioManager.get_active_player = lambda: None
             Output.kind = "buzzer"
             Output.buzzer_gain = 1
-            displaywallet._background_oink()
+            asyncio.run(displaywallet._oink_when_quiet())
             self.assertEqual(calls, [])
             Output.kind = "i2s"
-            displaywallet._background_oink()
+            # The OS's own tune: the oinks come after it.
+            tune = [True, True, None]
+            mpos.AudioManager.get_active_player = lambda: tune.pop(0)
+            asyncio.run(displaywallet._oink_when_quiet())
         finally:
             mpos.AudioManager = original
+        self.assertEqual(tune, [])
         self.assertEqual(calls, [("pig_oink.mp3", "i2s", 42), 3, "start"])
