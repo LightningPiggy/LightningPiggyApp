@@ -27,3 +27,7 @@ Only the selected Lightning wallet is monitored. Each wallet has its own cached 
   to launch it). Read this before touching `assets/dino.py`, the wallet-type
   indicator click handling in `assets/displaywallet.py`, or the game sprites —
   `dino.py` is a synced copy of the standalone `com.micropythonos.dinojump` app.
+
+## Transaction details
+
+Tap a payment to view its signed amount, timestamp (UTC), wallet, connection type and full memo. Scroll inside the panel for longer memos. Close it with **Close** or tap outside. Long-press the list to change text size. Screen Lock disables these actions.

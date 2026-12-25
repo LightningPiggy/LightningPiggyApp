@@ -12,6 +12,7 @@ import piggy_hero_camera
 import piggy_hero_import
 import wallet_cache
 import wallet_themes
+import transaction_details
 
 # Import wallet modules at the top so they're available when sys.path is restored
 # This prevents ImportError when switching wallet types after the app has started
@@ -2251,6 +2252,7 @@ class DisplayWallet(Activity):
         return (wt, slot)
 
     def onPause(self, main_screen):
+        self._close_details()
         leaving_app = self.destination not in (FullscreenQR, MainSettingsActivity)
         if self.wallet and leaving_app:
             self.wallet.stop() # don't stop the wallet for fullscreen QR or settings
@@ -2438,6 +2440,7 @@ class DisplayWallet(Activity):
         fire network_changed to start the new wallet. Mirrors the swap path
         in onResume — used when the swap is triggered from outside the
         Settings round-trip (e.g. by the BOOT button)."""
+        self._close_details()
         old_wallet = self.wallet
         if old_wallet:
             old_wallet.stop()
@@ -3302,6 +3305,29 @@ class DisplayWallet(Activity):
 
     def update_payments_label_font(self):
         self.payments_label.set_style_text_font(self.payments_label_fonts[self.payments_label_current_font], lv.PART.MAIN)
+
+    def _bind_history(self, widget):
+        widget.add_event_cb(self._inspect_payment, lv.EVENT.SHORT_CLICKED, None)
+        widget.add_event_cb(self.payments_label_clicked, lv.EVENT.LONG_PRESSED, None)
+
+    def _inspect_payment(self, event):
+        if self._is_screen_locked():
+            return
+        device = lv.indev_active()
+        if device and device.get_type() == lv.INDEV_TYPE.POINTER:
+            point = lv.point_t()
+            device.get_point(point)
+            item = transaction_details.payment_at(self, point.y)
+            if item is not None:
+                transaction_details.show(self, item)
+                return
+        self.payments_label_clicked(event)
+
+    def _close_details(self, event=None):
+        mask = getattr(self, "_details", None)
+        if mask is not None:
+            self._details = None
+            mask.delete()
 
     def payments_label_clicked(self, event):
         if self._is_screen_locked():

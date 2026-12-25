@@ -180,6 +180,38 @@ class TestWalletThemes(unittest.TestCase):
         self.assertEqual(called, [4])
         self.assertEqual(_wallet_names(app.prefs, view.slots)[2], "Pocket money")
 
+    def test_scrolled_details_and_lock(self):
+        import transaction_details as details
+        app = self.wallet
+        payments = UniqueSortedList()
+        for i in range(8):
+            payments.add(Payment(1700000000-i, -21 if i else 1, "Pocket money\n" + "Long memo " * 18))
+        self.assertEqual(details.timestamp(1700000000), "2023-11-14  22:13:20 UTC")
+        self.assertEqual(details.timestamp(None), "Time unavailable")
+        _activity_text(app, str(payments), payments)
+        for size in ((320, 240), (240, 320), (800, 480), (1024, 600)):
+            self.display.set_resolution(*size)
+            DisplayMetrics.set_resolution(*size)
+            for style in ("original", "mobile", "classic", "clock"):
+                app.prefs.values["wallet_style"] = style
+                app.show_wallet_screen()
+                app.main_screen.update_layout()
+                rect = lv.area_t()
+                history = app.dashboard.history
+                history.scroll_to_y(app.dashboard.row_h, False)
+                app.main_screen.update_layout()
+                history.get_coords(rect)
+                item = details.payment_at(app, rect.y1+5)
+                self.assertEqual(item, payments.get(1))
+                details.show(app, item)
+                app.main_screen.update_layout()
+                self.assertTrue(app._details is not None)
+                app._details.get_child(0).get_child(0).send_event(lv.EVENT.CLICKED, None)
+                self.assertIsNone(app._details)
+        app.prefs.values["screen_lock"] = "on"
+        details.show(app, payments.get(0))
+        self.assertIsNone(app._details)
+
     def test_different_designs_in_each_wallet(self):
         app = self.wallet
         app.prefs.values.update(wallet_style="classic", nwc_url="demo",
