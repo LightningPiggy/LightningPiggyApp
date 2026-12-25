@@ -185,6 +185,15 @@ def _wallet_names(prefs, slots=(1, 2)):
     return [str(slots[i]) + " · " + name if names.count(name) > 1 else name for i, name in enumerate(names)]
 
 
+def _pointer_position():
+    device = lv.indev_active()
+    if device and device.get_type() == lv.INDEV_TYPE.POINTER:
+        point = lv.point_t()
+        device.get_point(point)
+        return point.x, point.y
+    return None
+
+
 def _wallet_swipe(start, end, width, edge):
     # The OS owns the left and top edges. Leave the opposite edge free too.
     x, y = start
@@ -194,8 +203,6 @@ def _wallet_swipe(start, end, width, edge):
     if abs(dx) < max(28, width // 10) or abs(dx) < 2 * abs(dy):
         return 0
     return 1 if dx < 0 else -1
-
-
 
 
 def design_name(prefs, suffix):
@@ -243,6 +250,8 @@ class DesignPicker(Activity):
         screen.set_style_bg_opa(lv.OPA.COVER, 0)
         screen.remove_flag(lv.obj.FLAG.SCROLLABLE)
         self.grid = _box(screen, 0, bar, w, h - 2 * bar, bg)
+        self._swipe_start = None
+        self._bind_preview(self.grid)
         self._button(screen, lv.SYMBOL.LEFT, gap, 0, bar, bar, lambda e: self.finish())
         title = _label(screen, self.setting["title"], bar + gap, 0, w - 2 * (bar + gap), bar, self.font, self.ink)
         title.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
@@ -266,6 +275,29 @@ class DesignPicker(Activity):
         box.add_flag(lv.obj.FLAG.CLICKABLE)
         box.add_event_cb(callback, lv.EVENT.CLICKED, None)
         add_focus_border(box)
+
+    def _bind_preview(self, box, key=None):
+        # Keep the press on its starting card even when crossing other cards.
+        box.add_flag(lv.obj.FLAG.CLICKABLE | lv.obj.FLAG.PRESS_LOCK)
+        box.add_event_cb(self._preview_press, lv.EVENT.PRESSED, None)
+        box.add_event_cb(lambda e: self._preview_click(key), lv.EVENT.CLICKED, None)
+
+    def _preview_press(self, event):
+        self._swipe_start = _pointer_position()
+
+    def _preview_click(self, key):
+        # LVGL also sends CLICKED after a drag on a non-scrolling widget.
+        start, end = self._swipe_start, _pointer_position()
+        self._swipe_start = None
+        if start is not None and end is not None:
+            step = _wallet_swipe(start, end, self.grid.get_width(), AppearanceManager.NOTIFICATION_BAR_HEIGHT)
+            if step and self.pages > 1:
+                self._turn(step)
+                return
+            if max(abs(end[i] - start[i]) for i in (0, 1)) >= 10:
+                return
+        if key is not None:
+            self._select(key)
 
     def _turn(self, step):
         self.page = (self.page + step) % self.pages
@@ -295,7 +327,8 @@ class DesignPicker(Activity):
             art.center()
             title = _label(tile, label, 0, h-caption-4, w-4, caption, self.font, self.ink)
             title.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
-            self._bind(tile, lambda e, k=key: self._select(k))
+            self._bind_preview(tile, key)
+            add_focus_border(tile)
             self.tiles.append((key, tile, title, label))
         self._select(self.selected)
 
@@ -321,7 +354,7 @@ class Dashboard:
         self.app = app
         self.design = style
         self.colors = palette(style)
-        page, panel, text, muted, line, accent, card, ink, digits = self.colors[:9]
+        page, panel, text, muted, _, accent, card, ink, digits = self.colors[:9]
         display = lv.display_get_default()
         w, h = display.get_horizontal_resolution(), display.get_vertical_resolution()
         self.compact = small = w < 600 or h < 360
@@ -342,6 +375,7 @@ class Dashboard:
         self.slots = slots
         active = int(suffix[1:]) if suffix else 1
         self.slot = self.slots.index(active) if active in self.slots else 0
+        self._point = _pointer_position
         self.start = None
         self.dragged = False
         title_font = FontManager.getFont(size=16 if small else 24)
@@ -459,10 +493,7 @@ class Dashboard:
         self.count = _label(root, "", w // 2, start, w // 2 - p - icon_size - 4, caption_h, fine, muted, True)
         self.row_h = (h - start - caption_h - p // 2) // 3
         self.list_w = w - 2 * p
-        self.history = _box(root, p, start + caption_h, self.list_w, 3 * self.row_h, panel, r)
-        if page == panel:
-            self.history.set_style_border_width(1, 0)
-            self.history.set_style_border_color(lv.color_hex(line), 0)
+        self.history = _box(root, p, start + caption_h, self.list_w, 3 * self.row_h, page)
         self.history.add_flag(lv.obj.FLAG.SCROLLABLE)
         self.history.set_scroll_dir(lv.DIR.VER)
         self.history.set_style_bg_color(lv.color_hex(accent), lv.PART.SCROLLBAR)
@@ -501,14 +532,6 @@ class Dashboard:
 
     def _pick(self, event):
         self._choose(self.picker.get_selected())
-
-    def _point(self):
-        device = lv.indev_active()
-        if device and device.get_type() == lv.INDEV_TYPE.POINTER:
-            point = lv.point_t()
-            device.get_point(point)
-            return point.x, point.y
-        return None
 
     def _press(self, event):
         self.start = self._point()
@@ -582,14 +605,14 @@ class Dashboard:
         self.count.set_text("")
         self.more.add_flag(lv.obj.FLAG.HIDDEN)
         p, w, h = self.pad, self.list_w, self.row_h
-        text, muted, line = self.colors[2:5]
+        text, muted = self.colors[2:4]
         font = self.app.payments_label_fonts[self.app.payments_label_current_font]
         if self.compact and self.list_w < 260 and font.get_line_height() > 15:
             font = FontManager.getFont(size=12, emoji=True)
         elif font.get_line_height() > h - 2:
             font = FontManager.getFont(size=max(10, h - 6), emoji=True)
         if not payments:
-            status = _label(self.history, message.strip(), p, 0, w - 2 * p, h, font, muted)
+            status = _label(self.history, message.strip(), 0, 0, w, h, font, muted)
             status.set_height(lv.SIZE_CONTENT)
             status.set_long_mode(lv.label.LONG_MODE.WRAP)
             return
@@ -612,7 +635,5 @@ class Dashboard:
                 af = FontManager.getFont(size=12 if self.compact else 16)
             width = _width(amount, af) + 4
             memo = str(item.comment) if item.comment else ("Received" if item.amount_sats > 0 else "Sent")
-            if i:
-                _box(self.history, p, i * h, w - 2 * p, 1, line)
-            _label(self.history, memo.replace("\n", " "), p, i * h, w - width - 3 * p, h, font, text)
-            _label(self.history, amount, w - p - width, i * h, width, h, af, color, True)
+            _label(self.history, memo.replace("\n", " "), 0, i * h, w - width - p, h, font, text)
+            _label(self.history, amount, w - width, i * h, width, h, af, color, True)
