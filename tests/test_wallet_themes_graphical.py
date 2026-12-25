@@ -118,20 +118,36 @@ class TestWalletThemes(unittest.TestCase):
         self.assertEqual(_wallet_names(app.prefs), ["1 · Savings", "2 · Savings"])
         view = app.dashboard
         called = []
-        app._on_boot_button_short_press = lambda: called.append("switch")
+        app._select_wallet = lambda slot: called.append(slot)
         app.balance_label_clicked_cb = lambda e: called.append("tap")
         view.picker.set_selected(1)
         view.picker.send_event(lv.EVENT.VALUE_CHANGED, None)
-        self.assertEqual(called, ["switch"])
+        self.assertEqual(called, [2])
         for end in ((70, 81), (120, 80)):
             view._point = lambda: (120, 80)
             view._press(None)
             view._point = lambda: end
             view._release(None)
             view._tap(None)
-        self.assertEqual(called, ["switch", "switch", "tap"])
+        self.assertEqual(called, [2, 2, "tap"])
         app.prefs.values["screen_lock"] = "on"
         view._choose(1)
         self.assertEqual(len(called), 3)
         app.show_wallet_screen()
         self.assertIsNone(app.dashboard.picker)
+
+    def test_multiple_lightning_wallets(self):
+        app = self.wallet
+        app.prefs.data = app.prefs.values
+        app.prefs.values.update(wallet_style="mobile", nwc_url="demo",
+            wallet_type_2="nwc", nwc_url_2="second", wallet_type_3="lnbits",
+            wallet_type_4="nwc", nwc_url_4="fourth", hero_name_4="Pocket money")
+        app.show_wallet_screen()
+        view = app.dashboard
+        self.assertEqual(view.slots, [1, 2, 4])
+        called = []
+        app._select_wallet = lambda slot: called.append(slot)
+        view.picker.set_selected(2)
+        view.picker.send_event(lv.EVENT.VALUE_CHANGED, None)
+        self.assertEqual(called, [4])
+        self.assertEqual(_wallet_names(app.prefs, view.slots)[2], "Pocket money")

@@ -263,17 +263,15 @@ class TestMainSettingsRows(unittest.TestCase):
         self.assertEqual(self._row("Wallet"), "On-chain")
 
     def test_add_wallet_row_keeps_its_text(self):
-        # Opening slot 2's screen seeds its wallet type; the "Add an
-        # on-chain wallet" row still describes what it adds.
         editor = self.prefs.edit()
         editor.put_string("wallet_type", "nwc")
         editor.put_string("nwc_url", "nostr+walletconnect://test")
         editor.commit()
         self._open_settings()
-        hint = self._row("Add an on-chain wallet")
-        self._visit_wallet("Add an on-chain wallet")
-        self.assertEqual(self.prefs.get_string("wallet_type_2"), "onchain")
-        self.assertEqual(self._row("Add an on-chain wallet"), hint)
+        hint = self._row("Add wallet")
+        self._visit_wallet("Add wallet")
+        self.assertIsNone(self.prefs.get_string("wallet_type_2"))
+        self.assertEqual(self._row("Add wallet"), hint)
         self.assertEqual(self._row("Wallet"), "Lightning")
 
     def _put_wallets(self):
@@ -305,12 +303,23 @@ class TestMainSettingsRows(unittest.TestCase):
         self._put_wallets()
         self._open_settings()
         self.assertEqual(self._titles(), [
-            "Wallet", "Customise", "Combined Balance", "Switch to Lightning", "Screen Lock"])
+            "Wallet", "Customise", "Combined Balance", "Switch to Lightning", "Screen Lock", "Add wallet"])
 
-    def test_order_with_one_wallet(self):
+    def test_order_before_first_wallet(self):
         self._open_settings()
         self.assertEqual(self._titles(), [
-            "Wallet", "Customise", "Screen Lock", "Add an on-chain wallet"])
+            "Wallet", "Customise", "Screen Lock"])
+
+    def test_add_two_more_lightning_wallets(self):
+        self._open_settings()
+        self._visit_wallet("Wallet", {"wallet_type": "nwc", "nwc_url": "first"})
+        self._visit_wallet("Add wallet", {"wallet_type_2": "nwc", "nwc_url_2": "second"})
+        self._visit_wallet("Add wallet", {"wallet_type_3": "nwc", "nwc_url_3": "third"})
+        self.assertEqual(self.prefs.get_string("nwc_url"), "first")
+        self.assertEqual(self.prefs.get_string("nwc_url_2"), "second")
+        self.assertEqual(self.prefs.get_string("nwc_url_3"), "third")
+        self.assertEqual(self._setting("wallet_type_4")["_slot"], 4)
+        self.assertFalse("Combined Balance" in self._titles())
 
     def test_combined_balance_row_needs_two_wallets(self):
         editor = self.prefs.edit()

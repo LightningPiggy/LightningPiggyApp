@@ -570,10 +570,30 @@ def _pick_payment_sound(setting, choice=None, release=None):
 
 
 def _slot_suffix(slot):
-    """Suffix appended to per-slot pref keys: '' for slot 1 (preserves
-    backward-compat with single-wallet builds — slot 1 keeps using
-    `wallet_type`, `lnbits_url`, etc.) and '_2' for slot 2."""
-    return "_2" if str(slot) == "2" else ""
+    return wallet_cache.slot_suffix(slot)
+
+
+def _wallet_slots(prefs):
+    """Include partially configured wallets so Add never reuses their keys."""
+    slots = {1, 2}
+    for key in getattr(prefs, "data", {}):
+        if key.startswith("wallet_type_"):
+            suffix = key[12:]
+            if suffix.isdigit() and len(suffix) <= 6 and not suffix.startswith("0"):
+                slots.add(int(suffix))
+    return sorted(slots)
+
+
+def _configured_slots(prefs):
+    return [slot for slot in _wallet_slots(prefs) if _slot_credentials_present(prefs, slot)]
+
+
+def _can_combine(prefs):
+    # The existing second client sums one Lightning and one on-chain wallet.
+    # In particular two NWC clients cannot share the same relay callbacks.
+    return (_configured_slots(prefs) == [1, 2]
+            and prefs.get_string("wallet_type_2") == "onchain"
+            and prefs.get_string("wallet_type") in ("nwc", "lnbits"))
 
 
 def _resolve_denom_key(setting, default="balance_denomination"):
@@ -610,22 +630,11 @@ def _friendly_wallet_type(wt):
 
 # Slot-specific wallet-type radio options.
 #
-# Design rule: there are only two kinds of wallet a user can hold — Lightning
-# (LNBits / Nostr Wallet Connect) and On-chain. The two slots are dedicated:
-# slot 1 is the Lightning wallet (user picks the protocol — LNBits or NWC);
-# slot 2 is the On-chain wallet. This eliminates ambiguity in the Switch
-# button (always "Switch to <opposite category>") and rules out the failure
-# mode where a user ends up with two Lightning wallets and no on-chain
-# visibility (or vice versa). Multi-wallet is a new feature, so we don't
-# carry forward any defensive "preserve current value" logic for users who
-# might have had on-chain on slot 1 in an interim build.
-_WALLET_TYPE_OPTIONS_SLOT1 = [
+_LIGHTNING_OPTIONS = [
     ("LNBits", "lnbits"),
     ("Nostr Wallet Connect", "nwc"),
 ]
-_WALLET_TYPE_OPTIONS_SLOT2 = [
-    ("On-chain (xpub or Bitcoin address)", "onchain"),
-]
+_ADDITIONAL_OPTIONS = _LIGHTNING_OPTIONS + [("On-chain (xpub or Bitcoin address)", "onchain")]
 
 # Privacy nudge shown beneath the Wallet Type radio on the slot-2
 # (on-chain) settings page. Renders via the MPOS SettingActivity's
@@ -671,9 +680,7 @@ def _slot_credentials_present(prefs, slot):
         nwc     → nwc_url         (LN address is optional)
         onchain → xpub OR address (stored in `onchain_xpub`; blockbook_url
                                    defaults; receive addr is optional)
-    The `wallet_type<slot>` pref alone isn't enough: opening Wallet 2
-    settings pre-seeds wallet_type_2 = "onchain" before the user enters an
-    xpub, so a slot can have a type but no credentials."""
+    A slot can have a type without credentials during setup."""
     s = _slot_suffix(slot)
     wt = prefs.get_string("wallet_type" + s)
     if wt == "lnbits":
@@ -688,7 +695,7 @@ def _slot_credentials_present(prefs, slot):
 
 class WalletSettingsActivity(SettingsActivity):
     """Sub-settings screen for wallet configuration. `_slot` in the parent's
-    setting dict selects slot 1 (default, unsuffixed keys) or slot 2 (_2)."""
+    setting dict selects slot 1 (default, unsuffixed keys) or a numbered wallet (_2, _3, ...)."""
     def onCreate(self):
         extras = self.getIntent().extras or {}
         self.prefs = extras.get("prefs")
@@ -708,51 +715,19 @@ class WalletSettingsActivity(SettingsActivity):
         # CustomiseSettingsActivity uses for denomination + hero_image.
         callbacks = parent_setting.get("_callbacks") or {}
         static_cb = callbacks.get("static_receive_code")
-        # Slot 1 = free choice (LNBits / NWC). Slot 2 = on-chain only — the
-        # single supported multi-wallet shape is "Lightning + On-chain".
-        # Pre-seed two slot-2 prefs so the screen is ready-to-fill the first
-        # time the user opens it:
-        #   - wallet_type_2 = "onchain" → the lone radio shows pre-selected
-        #     instead of forcing the user to tap the only available option.
-        #   - onchain_blockbook_url_2 = Trezor default → the Blockbook field
-        #     placeholder is replaced with a working value; the user only
-        #     has to paste an xpub to be done.
-        # Critically: NEITHER pre-seed counts as "wallet configured" —
-        # `_slot_has_credentials` checks `onchain_xpub<s>` exclusively, so
-        # the main settings row stays "Add an on-chain wallet" until the
-        # user actually enters an xpub or a single Bitcoin address. The
-        # pref key is named `onchain_xpub` for backward compat — its
-        # contents can also be a plain address (auto-detected at wallet
-        # construction time via `classify_credential` in onchain_wallet).
-        if str(self.slot) == "2":
-            wallet_type_options = _WALLET_TYPE_OPTIONS_SLOT2
-            editor = self.prefs.edit()
-            dirty = False
-            if not self.prefs.get_string("wallet_type" + s):
-                editor.put_string("wallet_type" + s, "onchain")
-                dirty = True
-            if not self.prefs.get_string("onchain_blockbook_url" + s):
-                editor.put_string("onchain_blockbook_url" + s,
-                                  OnchainWallet.DEFAULT_BLOCKBOOK_URL)
-                dirty = True
-            if dirty:
-                editor.commit()
-        else:
-            wallet_type_options = _WALLET_TYPE_OPTIONS_SLOT1
-        # Slot-2's wallet type radio gets a privacy nudge below it
-        # explaining why xpub is preferable to a single reused address.
-        # Slot 1 doesn't need it — neither LNBits nor NWC are address-
-        # reuse-shaped — and the framework's `note` field is harmless
-        # when absent.
+        # Picking a type is explicit. Opening a blank slot writes nothing.
+        wallet_type_options = _LIGHTNING_OPTIONS if not s else _ADDITIONAL_OPTIONS
         wallet_type_setting = {
             "title": "Wallet Type", "key": "wallet_type" + s, "ui": "radiobuttons",
             "ui_options": wallet_type_options,
             "_slot": self.slot,
         }
-        if str(self.slot) == "2":
+        if s:
             wallet_type_setting["note"] = _SLOT2_WALLET_TYPE_NOTE
         self.settings = [
             wallet_type_setting,
+            {"title": "Wallet name", "key": "hero_name" + s,
+             "placeholder": "Name shown in the wallet menu"},
             {"title": "LNBits URL", "key": "lnbits_url" + s,
              "placeholder": "https://demo.lnbits.com", "should_show": _should_show_wallet_setting, "_slot": self.slot},
             {"title": "LNBits Read Key", "key": "lnbits_readkey" + s,
@@ -1066,6 +1041,13 @@ class CustomiseSettingsActivity(SettingsActivity):
 class MainSettingsActivity(SettingsActivity):
     """Settings screen with a back-to-display button."""
     def onResume(self, screen):
+        # Rebuild after a child completed setup. Never keep editing the old slot.
+        base = getattr(self, "_base_rows", None)
+        if base is None:
+            base = self._base_rows = self.settings[:]
+        self.settings = base[:]
+        self._wallet_rows()
+
         # MicroPythonOS rebuilds the rows each time this screen comes back,
         # and a row that opens a screen or toggles in place shows its
         # placeholder. Rows with a "_label" read theirs from the prefs again,
@@ -1078,6 +1060,44 @@ class MainSettingsActivity(SettingsActivity):
         super().onResume(screen)
         _add_floating_back_button(screen, self.finish)
         _style_settings(self, screen)
+
+    def _wallet_rows(self):
+        slots = _configured_slots(self.prefs)
+        active = self.prefs.get_string("active_wallet_slot", "1")
+        current = int(active) if active in [str(i) for i in slots] else (slots[0] if slots else 1)
+        wallet = self.settings[0]
+        wallet["_slot"] = current
+        wallet["_label"] = lambda prefs: _wallet_row_label(prefs, current)
+        if not slots:
+            return
+        can_combine = _can_combine(self.prefs)
+        if can_combine:
+            self.settings.insert(2, {
+                "title": "Combined Balance", "key": "combined_balance", "activity_class": True,
+                "_label": _combined_balance_label,
+            })
+        for slot in slots:
+            if slot == current:
+                continue
+            name = self.prefs.get_string("hero_name" + _slot_suffix(slot))
+            label = name or _wallet_row_label(self.prefs, slot)
+            if not can_combine and (not name or any(
+                    i != slot and self.prefs.get_string("hero_name" + _slot_suffix(i)) == name for i in slots)):
+                label += " " + str(slot)
+            self.settings.insert(-1, {
+                "title": "Switch to " + label, "key": "__switch_active_wallet",
+                "activity_class": True, "_slot": slot, "placeholder": "Wallet " + str(slot),
+            })
+        # Resume the first incomplete setup, leaving existing wallets intact.
+        slot = 1
+        while slot in slots:
+            slot += 1
+        self.settings.append({
+            "title": "Add wallet", "key": "wallet_type" + _slot_suffix(slot),
+            "ui": "activity", "activity_class": WalletSettingsActivity,
+            "placeholder": "NWC, LNBits or on-chain", "_slot": slot,
+            "_callbacks": wallet["_callbacks"],
+        })
 
     def startSettingActivity(self, setting):
         """Override to handle inline-toggle settings (screen lock,
@@ -1102,12 +1122,10 @@ class MainSettingsActivity(SettingsActivity):
             if value_label:
                 value_label.set_text(_combined_balance_label(self.prefs))
         elif key == "__switch_active_wallet":
-            # Flip the active wallet slot and drop back to the main display so
-            # the user sees the switch happen. The actual wallet swap is
-            # handled in DisplayWallet.onResume (which detects the
-            # (wallet_type, slot) change and restarts the wallet cleanly).
-            current = self.prefs.get_string("active_wallet_slot", "1")
-            new_value = "2" if current == "1" else "1"
+            slot = setting["_slot"]
+            if not _slot_credentials_present(self.prefs, slot):
+                return
+            new_value = str(slot)
             editor = self.prefs.edit()
             editor.put_string("active_wallet_slot", new_value)
             editor.commit()
@@ -1403,7 +1421,7 @@ class HeroImageSettingsActivity(Activity):
         # Saved heroes neither wallet points to (a reset while saving, say).
         piggy_hero_import.remove_unused_heroes(
             piggy_hero_import.IMPORT_DIR,
-            [self.prefs.get_string(CUSTOM_HERO_KEY + s) for s in ("", "_2")])
+            [self.prefs.get_string(CUSTOM_HERO_KEY + _slot_suffix(i)) for i in _wallet_slots(self.prefs)])
         # The imported file may be gone: then the slot shows the default hero.
         current = _shown_hero(self.prefs, self._suffix)
         has_custom = self._custom_image_path() is not None
@@ -2444,41 +2462,17 @@ class DisplayWallet(Activity):
         self.network_changed(cm.is_online())
 
     def _slot_has_credentials(self, slot):
-        """True iff slot has both a wallet_type AND the credentials its
-        type requires (i.e. the wallet can actually run).
-
-        Needed because `wallet_type<slot>` alone isn't enough: opening
-        Wallet 2 settings pre-seeds wallet_type_2 = "onchain" so the lone
-        on-chain radio renders pre-selected, but the user may back out
-        before entering an xpub. From the main settings screen's
-        perspective, that slot is NOT yet "configured" — the "Add an
-        on-chain wallet" row should still show, not "Switch to On-chain".
-
-        Per-type required fields:
-            lnbits  → url + readkey   (LN address is optional)
-            nwc     → nwc_url         (LN address is optional)
-            onchain → xpub OR address (blockbook_url defaults; receive
-                                       addr is optional; the
-                                       `onchain_xpub` pref key holds
-                                       either form, classified at
-                                       wallet construction)
-        """
         return _slot_credentials_present(self.prefs, slot)
 
     def _active_slot_and_suffix(self):
-        """Return (slot_str, suffix) for the currently active wallet slot.
-        Falls back to slot 1 if slot 2 is set active but unconfigured —
-        e.g. user deleted slot 2's wallet_type or its credentials without
-        flipping the active slot back. Uses `_slot_has_credentials` rather
-        than just checking wallet_type_2, so a half-set-up slot 2 (type
-        pre-seeded but xpub missing) is still treated as not-active-ready."""
         slot = self.prefs.get_string("active_wallet_slot", "1")
-        if slot == "2" and not self._slot_has_credentials(2):
-            print("Active slot 2 not configured, falling back to slot 1")
-            editor = self.prefs.edit()
-            editor.put_string("active_wallet_slot", "1")
-            editor.commit()
-            slot = "1"
+        if (not slot.isdigit() or slot.startswith("0") or len(slot) > 6
+                or not self._slot_has_credentials(slot)):
+            slot = str((_configured_slots(self.prefs) or [1])[0])
+            if slot != self.prefs.get_string("active_wallet_slot", "1"):
+                editor = self.prefs.edit()
+                editor.put_string("active_wallet_slot", slot)
+                editor.commit()
         return slot, _slot_suffix(slot)
 
     def _wallet_config_key(self, slot=None):
@@ -2692,17 +2686,18 @@ class DisplayWallet(Activity):
             self._boot_button_keep_running))
 
     def _on_boot_button_short_press(self):
-        """Short press: switch active wallet, but only if a second wallet is configured."""
-        if not self.prefs.get_string("wallet_type_2"):
-            print("BOOT short press: no second wallet configured, ignoring")
+        slots = _configured_slots(self.prefs)
+        if len(slots) < 2:
             return
-        current = self.prefs.get_string("active_wallet_slot", "1")
-        new_value = "2" if current == "1" else "1"
+        active = int(self._active_slot_and_suffix()[0])
+        self._select_wallet(slots[(slots.index(active) + 1) % len(slots)] if active in slots else slots[0])
+
+    def _select_wallet(self, slot):
+        if not self._slot_has_credentials(slot) or str(slot) == self.prefs.get_string("active_wallet_slot", "1"):
+            return
         editor = self.prefs.edit()
-        editor.put_string("active_wallet_slot", new_value)
+        editor.put_string("active_wallet_slot", str(slot))
         editor.commit()
-        print("BOOT short press: switching active wallet {} -> {}".format(current, new_value))
-        # UI work must run on the LVGL thread
         lv.async_call(self._restart_active_wallet, None)
 
     def _on_boot_button_long_press(self):
@@ -2715,8 +2710,9 @@ class DisplayWallet(Activity):
         fire network_changed to start the new wallet. Mirrors the swap path
         in onResume — used when the swap is triggered from outside the
         Settings round-trip (e.g. by the BOOT button)."""
-        if self.wallet:
-            self.wallet.stop()
+        old_wallet = self.wallet
+        if old_wallet:
+            old_wallet.stop()
         self._stop_other_wallet()
         self.wallet = None
         self._active_wallet_key = None
@@ -2739,6 +2735,9 @@ class DisplayWallet(Activity):
         self._update_hero_name()
         if self._wallet_visible:
             self._apply_wallet_style()
+        if old_wallet and hasattr(old_wallet, "is_stopped") and not old_wallet.is_stopped():
+            TaskManager.create_task(self._await_old_and_reconnect(old_wallet))
+            return
         cm = ConnectivityManager.get()
         self.network_changed(cm.is_online())
 
@@ -3066,7 +3065,7 @@ class DisplayWallet(Activity):
         """The slot whose balance is added to the active wallet's: the other
         one, or None when Combined Balance is off or no wallet is set up
         there."""
-        if self.prefs.get_string("combined_balance", "off") != "on":
+        if self.prefs.get_string("combined_balance", "off") != "on" or not _can_combine(self.prefs):
             return None
         slot, _ = self._active_slot_and_suffix()
         other = "1" if slot == "2" else "2"
@@ -3915,22 +3914,7 @@ class DisplayWallet(Activity):
         self.destination = MainSettingsActivity  # prevent wallet.stop() in onPause
         intent = Intent(activity_class=MainSettingsActivity)
         intent.putExtra("prefs", self.prefs)
-        # "Wallet" always points at the *active* slot (so editing this row
-        # changes the wallet the user is looking at). One row is
-        # contextual: if no slot-2 wallet exists, show "Add wallet" at the
-        # bottom (opens slot 2 in WalletSettingsActivity); once slot 2 is
-        # configured, show "Switch to <other-type>" above Screen Lock, which
-        # flips the active slot on tap and drops back to the main display.
-        active_slot, _ = self._active_slot_and_suffix()
-        active_slot_int = int(active_slot)
-        other_slot = 2 if active_slot_int == 1 else 1
-        other_suffix = _slot_suffix(other_slot)
-        other_wallet_type = self.prefs.get_string("wallet_type" + other_suffix)
-        # Shared callback bundle for both Wallet entries below. Only the
-        # static_receive_code (Optional LN Address / Optional Receive
-        # Address) override needs live-redraw on save; URL / readkey /
-        # NWC URL / xpub / Blockbook URL changes already trip
-        # `_wallet_config_key()` and onResume restarts the wallet.
+        active_slot_int = int(self._active_slot_and_suffix()[0])
         _wallet_callbacks = {"static_receive_code": self._on_static_receive_code_changed}
         settings_rows = [
             {"title": "Wallet", "key": "wallet_type", "ui": "activity",
@@ -3952,44 +3936,6 @@ class DisplayWallet(Activity):
              "placeholder": _screen_lock_label(self.prefs),
              "_label": _screen_lock_label},
         ]
-        # "Configured" needs to mean "credentials present", not just
-        # "wallet_type is set" — opening Wallet 2 settings pre-seeds
-        # wallet_type_2 = "onchain" before the user has entered an xpub,
-        # and we shouldn't flip the row to "Switch to On-chain" until
-        # there's actually a wallet there to switch to.
-        other_configured = self._slot_has_credentials(other_slot)
-        if other_configured and self._slot_has_credentials(active_slot_int):
-            # Two wallets to add up. Goes above Screen Lock.
-            settings_rows.insert(2, {
-                "title": "Combined Balance", "key": "combined_balance", "activity_class": True,
-                "placeholder": _combined_balance_label(self.prefs),
-                "_label": _combined_balance_label,
-            })
-        if not other_configured:
-            # No second wallet yet — offer to set one up. Slot 2 is locked
-            # to on-chain (the wallet-type radio in WalletSettingsActivity
-            # offers only that option), so name the row explicitly rather
-            # than the vague "Add wallet" — the user learns what they're
-            # adding before they tap.
-            settings_rows.append({
-                "title": "Add an on-chain wallet",
-                "key": "wallet_type",
-                "ui": "activity",
-                "activity_class": WalletSettingsActivity,
-                "placeholder": "Track an xpub alongside your Lightning wallet",
-                "_slot": other_slot,
-                "_callbacks": _wallet_callbacks,
-            })
-        else:
-            # Second wallet exists — offer a one-tap switch. Use the
-            # friendly display name (e.g. "Lightning" for nwc/lnbits)
-            # rather than the raw stored value.
-            settings_rows.insert(-1, {
-                "title": "Switch to " + _friendly_wallet_type(other_wallet_type),
-                "key": "__switch_active_wallet",
-                "activity_class": True,  # routed inline by MainSettingsActivity
-                "placeholder": "Flip the active wallet",
-            })
         intent.putExtra("settings", settings_rows)
         self.startActivity(intent)
 
