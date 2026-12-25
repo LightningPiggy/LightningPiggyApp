@@ -1,6 +1,10 @@
 # Wallet designs
 
-Open **Settings → Wallet → Design** to choose Classic bike for that wallet. Original keeps the existing display and hero image. **Settings → Customise → Appearance** switches the whole app between Light and Dark.
+Select a wallet on the dashboard. Open **Settings → Wallet → Design**, select a card, scroll to **Save** and tap it. Here Holiday Fund changes from Clock to Tennis. Pocket Money keeps Classic bike.
+
+![Wallet settings, Design, Tennis selected, and the saved choice](choose.png)
+
+Original keeps the existing display and hero image. **Settings → Customise → Appearance** switches the whole app between Light and Dark.
 
 ![Classic bike in both appearances](classic.png)
 
@@ -22,7 +26,9 @@ Choose **Design** within a wallet. Changing wallets restores its saved design. A
 
 ![Compact wallet gallery with sample balances](catalogue.png)
 
-The complete set includes the 27 designs in [Lightning Piggy Mobile](https://github.com/LightningPiggy/lightning-piggy-mobile/tree/d28edbf4/src/themes), Classic bike, Clock and Piggy Icon. The original hero layout is also available. Artwork and gradients are compiled for a small screen, so positioning and colour depth can differ from the phone.
+The 20 cards include 16 designs from [Lightning Piggy Mobile](https://github.com/LightningPiggy/lightning-piggy-mobile/tree/d28edbf4/src/themes), Classic bike, Clock, Piggy and Piggy Icon. Provider cards are excluded. The original hero layout is also available. Artwork and gradients are compiled for a small screen, so positioning and colour depth can differ from the phone.
+
+![Wide wallet gallery with sample balances](wide.png)
 
 ### Updating the catalogue
 
