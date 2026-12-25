@@ -8,7 +8,7 @@ Select a wallet on the dashboard. Open **Settings → Wallet → Design**, brows
 
 ![Piglet in portrait](portrait.png)
 
-The default design is Meadow Ride. Back cancels the preview without saving. **Settings → Customise → Appearance** switches the whole app between Light and Dark.
+The default design is Meadow Ride. The three ride cards keep their original gradients in both appearances. Back cancels the preview without saving. **Settings → Customise → Appearance** switches the whole app between Light and Dark.
 
 ![Meadow Ride in both appearances](classic.png)
 
