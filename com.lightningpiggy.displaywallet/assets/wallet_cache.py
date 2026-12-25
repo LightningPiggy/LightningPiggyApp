@@ -217,6 +217,11 @@ def save_slot(slot_key, creds_fp=None, qr_fp=None,
     _last_write_time[slot_key] = now
     slots = _load_slots()
     slot = slots.get(slot_key, {})
+    if ((balance is not None or payments is not None)
+            and creds_fp is not None and slot.get("creds_fp") != creds_fp):
+        # What is stored belongs to the wallet that was set up here before.
+        slot.pop("balance", None)
+        slot.pop("payments", None)
     if balance is not None:
         slot["balance"] = int(balance)
         if creds_fp is not None:
