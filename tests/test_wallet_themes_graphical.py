@@ -50,7 +50,7 @@ class TestWalletThemes(unittest.TestCase):
         for size in ((320, 240), (240, 320), (800, 480), (1024, 600)):
             self.display.set_resolution(*size)
             DisplayMetrics.set_resolution(*size)
-            for name in ("classic", "clock", "mobile", "piggy-icon", "alby"):
+            for name in ("classic", "clock", "mobile", "piggy-icon", "spaceship"):
                 app.prefs.values["wallet_style"] = name
                 app.show_wallet_screen()
                 app.display_balance(24880)
@@ -92,6 +92,8 @@ class TestWalletThemes(unittest.TestCase):
         designs = [key for label, key in options()]
         self.assertEqual(designs[:4], ["original", "classic", "clock", "mobile"])
         self.assertEqual(len(designs), len(set(designs)))
+        for provider in ("xapo", "lnbits", "coinos", "revolut", "primal", "alby"):
+            self.assertFalse(provider in designs)
         for key in designs[1:]:
             for suffix in ("", "-compact"):
                 with open("apps/com.lightningpiggy.displaywallet/res/themes/" + key + suffix + ".png", "rb") as f:

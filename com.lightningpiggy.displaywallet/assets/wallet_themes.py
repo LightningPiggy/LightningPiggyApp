@@ -96,23 +96,17 @@ from card_catalog import MOBILE_CARDS
 
 # Extra cards share the same page, settings, and controls as Piggy.
 # The build script bakes each gradient and illustration into one indexed PNG.
-_DARK_INK = set()
-for _, key, dark_ink in MOBILE_CARDS:
+for _, key in MOBILE_CARDS:
     THEMES[key] = THEMES["mobile"]
-    if dark_ink:
-        _DARK_INK.add(key)
 
 
 def options():
     return [("Original", "original"), ("Classic bike", "classic"), ("Clock", "clock"),
-            ("Piggy", "mobile")] + [(name, key) for name, key, _ in MOBILE_CARDS]
+            ("Piggy", "mobile")] + list(MOBILE_CARDS)
 
 
 def palette(style):
-    colors = THEMES[style][0 if AppearanceManager.is_light_mode() else 1]
-    if style in _DARK_INK:
-        return colors[:7] + (0x241A0D, 0x241A0D) + colors[9:]
-    return colors
+    return THEMES[style][0 if AppearanceManager.is_light_mode() else 1]
 
 
 def style_settings(screen, settings, style):
