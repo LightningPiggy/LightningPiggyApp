@@ -67,8 +67,19 @@ class _Zoom:
         self.starts += 1
         return True
 
+    def stop(self):
+        pass
+
     def follow(self, player):
         self.followed.append(player)
+
+
+class _Effects:
+    def stop(self):
+        self.mode = None
+
+    def start(self, mode):
+        self.mode = mode
 
 
 class _QR:
@@ -83,7 +94,7 @@ class _NoBalanceYet:
 class _Wallet(DisplayWallet):
     """A DisplayWallet with a recording confetti and sound player."""
 
-    def __init__(self, sound="off", animation=None):
+    def __init__(self, sound="off", animation="confetti"):
         super().__init__()
         data = {"payment_sound": sound}
         if animation is not None:
@@ -190,11 +201,12 @@ class TestCelebratePayment(unittest.TestCase):
             self.assertEqual(dw.confetti.starts, [None], value)
             self.assertEqual(dw.sounds, [value], value)
 
-    def test_unset_sound_is_off_with_the_usual_confetti(self):
+    def test_unset_sound_is_off_with_lightning(self):
         dw = _Wallet()
         dw.prefs = _Prefs({})
+        dw.effects = _Effects()
         dw._celebrate_payment()
-        self.assertEqual(dw.confetti.starts, [None])
+        self.assertEqual(dw.effects.mode, "lightning")
         self.assertEqual(dw.sounds, ["off"])
 
     def test_random_confetti_follows_the_sound_that_plays(self):

@@ -19,3 +19,7 @@ App package: `com.lightningpiggy.displaywallet/`.
   to launch it). Read this before touching `assets/dino.py`, the wallet-type
   indicator click handling in `assets/displaywallet.py`, or the game sprites —
   `dino.py` is a synced copy of the standalone `com.micropythonos.dinojump` app.
+
+## Payment effects
+
+Open **Settings → Customise → Payment Animation**. Choose Lightning strikes (default), Bubbles, Graffiti or Off. Saving a choice shows a silent preview. The display celebrates a new incoming payment without opening a dialog. Sound remains a separate choice. Existing Off and legacy Confetti preferences are respected.
