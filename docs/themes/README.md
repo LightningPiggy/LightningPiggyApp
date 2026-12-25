@@ -1,6 +1,6 @@
 # Wallet designs
 
-Meadow Ride is the default wallet card. **Settings → Customise → Appearance** switches the whole app between Light and Dark.
+Meadow Ride is the default wallet card. Its plum gradient stays the same in both appearances. **Settings → Customise → Appearance** switches the whole app between Light and Dark.
 
 ![Meadow Ride in both appearances](classic.png)
 
