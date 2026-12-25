@@ -58,6 +58,9 @@ class TestWalletThemes(unittest.TestCase):
                 view = app.dashboard
                 self.assertEqual(view.percent.get_text(), "83%")
                 self.assertEqual(view.history.get_height(), 3 * view.row_h)
+                self.assertEqual(view.history.get_style_border_width(0), 0)
+                # Exactly a description and amount per row, with no divider widgets.
+                self.assertEqual(view.history.get_child_count(), 2 * int(view.count.get_text()))
                 self.assertTrue(view.history.get_scroll_bottom() > 0)
                 view.history.scroll_to_y(view.row_h, False)
                 self.assertTrue(view.history.get_scroll_y() > 0)
