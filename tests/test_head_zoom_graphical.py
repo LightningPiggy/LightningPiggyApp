@@ -17,6 +17,7 @@ import lvgl as lv
 for _m in ("piggy_head_zoom", "displaywallet"):
     sys.modules.pop(_m, None)
 from displaywallet import _PAYMENT_SOUND_ZOOM
+import piggy_head_zoom
 from piggy_head_zoom import HeadZoom, zoom_frame, zoom_progress, zoom_scales
 
 from mpos.ui.testing import wait_for_render
@@ -146,29 +147,112 @@ class TestHeadZoom(unittest.TestCase):
         self.assertTrue(self.zoom.start())
         self.assertEqual(lv.layer_top().get_child_count(), self.before + 1)
         self.assertFalse(self.zoom._in_closeup)
-        self.assertEqual(self.zoom._hidden, [])
+        self.assertIsNone(self.zoom._cover)
         # The new payment's sound is followed, not the old one.
         self.assertIsNone(self.zoom._player)
 
-    def test_screen_below_hidden_only_under_the_close_up(self):
-        screen = lv.screen_active()
-        shown = lv.obj(screen)
-        hidden = lv.obj(screen)
-        hidden.add_flag(lv.obj.FLAG.HIDDEN)
+    def _screen(self):
+        """A screen of our own with padding, like many apps have."""
+        old = lv.screen_active()
+        screen = lv.obj()
+        screen.set_style_pad_all(7, lv.PART.MAIN)
+        lv.screen_load(screen)
+
+        def back():
+            self.zoom.stop()
+            lv.screen_load(old)
+            screen.delete()
+        return screen, back
+
+    def test_screen_below_is_not_drawn_under_the_close_up(self):
+        screen, back = self._screen()
         try:
+            label = lv.label(screen)
+            label.set_text("balance")
+            drawn = []
+            label.add_event_cb(lambda e: drawn.append(1), lv.EVENT.DRAW_MAIN, None)
+
+            def draws():
+                del drawn[:]
+                screen.invalidate()
+                lv.refr_now(None)
+                return len(drawn)
+
+            self.assertTrue(draws() > 0)
             self.zoom.start()
             self.zoom._show(0.5)
-            self.assertFalse(shown.has_flag(lv.obj.FLAG.HIDDEN))
+            self.assertTrue(draws() > 0)
             self.zoom._show(1.0)
-            self.assertTrue(shown.has_flag(lv.obj.FLAG.HIDDEN))
-            wait_for_render(iterations=3)
+            self.assertEqual(draws(), 0)
             self.zoom.stop()
-            self.assertFalse(shown.has_flag(lv.obj.FLAG.HIDDEN))
-            # What was hidden before stays hidden.
-            self.assertTrue(hidden.has_flag(lv.obj.FLAG.HIDDEN))
+            self.assertTrue(draws() > 0)
+            self.assertEqual(screen.get_child_count(), 1)
         finally:
-            shown.delete()
-            hidden.delete()
+            back()
+
+    def test_what_the_app_hides_under_the_close_up_stays_hidden(self):
+        # Switching wallet with the BOOT button swaps the two symbols and
+        # hides the receive QR while the zoom goes on.
+        screen, back = self._screen()
+        try:
+            bolt = lv.label(screen)
+            chain = lv.label(screen)
+            chain.add_flag(lv.obj.FLAG.HIDDEN)
+            self.zoom.start()
+            self.zoom._show(1.0)
+            bolt.add_flag(lv.obj.FLAG.HIDDEN)
+            chain.remove_flag(lv.obj.FLAG.HIDDEN)
+            self.zoom.stop()
+            self.assertTrue(bolt.has_flag(lv.obj.FLAG.HIDDEN))
+            self.assertFalse(chain.has_flag(lv.obj.FLAG.HIDDEN))
+        finally:
+            back()
+
+    def test_the_focus_stays_where_it_was(self):
+        screen, back = self._screen()
+        group = lv.group_create()
+        try:
+            buttons = [lv.button(screen) for _ in range(3)]
+            for button in buttons:
+                group.add_obj(button)
+            lv.group_focus_obj(buttons[0])
+            self.zoom.start()
+            self.zoom._show(1.0)
+            self.zoom.stop()
+            self.assertEqual([b.has_state(lv.STATE.FOCUSED) for b in buttons], [True, False, False])
+        finally:
+            back()
+            group.delete()
+
+    def test_the_screen_below_can_go_away(self):
+        screen, _ = self._screen()
+        self.zoom.start()
+        self.zoom._show(1.0)
+        other = lv.obj()
+        lv.screen_load(other)
+        screen.delete()
+        self.zoom.stop()
+        self.assertFalse(self.zoom.is_running)
+        self.assertEqual(lv.layer_top().get_child_count(), self.before)
+
+    def test_a_start_that_fails_leaves_nothing_behind(self):
+        class _LvWithoutTimers:
+            def __getattr__(self, name):
+                if name == "timer_create":
+                    raise MemoryError("no memory")
+                return getattr(lv, name)
+
+        piggy_head_zoom.lv = _LvWithoutTimers()
+        try:
+            self.assertFalse(self.zoom.start())
+        finally:
+            piggy_head_zoom.lv = lv
+        self.assertFalse(self.zoom.is_running)
+        self.assertEqual(lv.layer_top().get_child_count(), self.before)
+        # The next payment gets a zoom that moves and ends.
+        self.assertTrue(self.zoom.start())
+        self._run(600)
+        self.assertFalse(self.zoom.is_running)
 
     def test_a_tap_ends_it(self):
         self.zoom.start()

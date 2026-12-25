@@ -1962,7 +1962,7 @@ class DisplayWallet(Activity):
         self.chain_link.add_flag(lv.obj.FLAG.CLICKABLE)
         self.chain_link.set_ext_click_area(self.EGG_EXT_CLICK)
         self.chain_link.add_event_cb(self._egg_tap, lv.EVENT.CLICKED, None)
-        add_focus_border(self.lightning_bolt)
+        add_focus_border(self.chain_link)
         # The balance number is the headline and must stay readable: bring the
         # balance + unit labels to the front so a long value renders in front
         # of the ⚡/chain-link wallet-type indicator instead of disappearing

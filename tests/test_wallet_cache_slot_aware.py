@@ -15,6 +15,8 @@ import unittest
 
 try:
     import wallet_cache
+    from mpos import SharedPreferences
+    from payment import Payment
     _HAVE_WALLET_CACHE = True
 except ImportError:
     _HAVE_WALLET_CACHE = False
@@ -142,6 +144,44 @@ class TestComputeFingerprints(unittest.TestCase):
         creds, qr = wallet_cache.compute_fingerprints("unknown_type", prefs, slot=1)
         self.assertIsNone(creds)
         self.assertIsNone(qr)
+
+
+@unittest.skipUnless(_HAVE_WALLET_CACHE, "wallet_cache module not available")
+class TestAnotherWalletInTheSlot(unittest.TestCase):
+    """A wallet that replaces another one of the same type uses the same
+    cache entry. Whatever is saved first must not vouch for the rest."""
+
+    KEY = "test_1"
+
+    def setUp(self):
+        self._real = wallet_cache._cache
+        wallet_cache._cache = SharedPreferences("com.lightningpiggy.displaywallet", filename="test_cache.json")
+        wallet_cache.save_slot(self.KEY, creds_fp="old", balance=100,
+                               payments=[Payment(1700000000, 100, "old wallet")])
+
+    def tearDown(self):
+        editor = wallet_cache._cache.edit()
+        editor.remove_all()
+        editor.commit()
+        wallet_cache._cache = self._real
+
+    def test_new_balance_drops_the_old_payments(self):
+        wallet_cache.save_slot(self.KEY, creds_fp="new", balance=7)
+        cached = wallet_cache.load_slot(self.KEY, "new", None)
+        self.assertEqual(cached["balance"], 7)
+        self.assertIsNone(cached["payments"])
+
+    def test_new_payments_drop_the_old_balance(self):
+        wallet_cache.save_slot(self.KEY, creds_fp="new", payments=[Payment(1700000001, 5, "new wallet")])
+        cached = wallet_cache.load_slot(self.KEY, "new", None)
+        self.assertIsNone(cached["balance"])
+        self.assertEqual(len(cached["payments"]), 1)
+
+    def test_the_same_wallet_keeps_its_payments(self):
+        wallet_cache.save_slot(self.KEY, creds_fp="old", balance=120)
+        cached = wallet_cache.load_slot(self.KEY, "old", None)
+        self.assertEqual(cached["balance"], 120)
+        self.assertEqual(len(cached["payments"]), 1)
 
 
 if __name__ == "__main__":
