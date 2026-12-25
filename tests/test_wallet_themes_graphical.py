@@ -50,7 +50,7 @@ class TestWalletThemes(unittest.TestCase):
         for size in ((320, 240), (240, 320), (800, 480), (1024, 600)):
             self.display.set_resolution(*size)
             DisplayMetrics.set_resolution(*size)
-            for name in ("classic", "clock", "mobile", "piggy-icon", "spaceship", "skateboard", "electric-car"):
+            for name in ("classic", "clock", "mobile", "piggy-icon", "spaceship", "skateboard", "electric-car", "christmas"):
                 app.prefs.values["wallet_style"] = name
                 app.show_wallet_screen()
                 app.display_balance(24880)
@@ -95,6 +95,7 @@ class TestWalletThemes(unittest.TestCase):
     def test_picker_and_invalid_targets(self):
         designs = [key for label, key in options()]
         self.assertEqual(designs[:4], ["classic", "clock", "mobile", "skateboard"])
+        self.assertTrue(("Christmas Eve", "christmas") in options())
         self.assertEqual(len(designs), len(set(designs)))
         for provider in ("xapo", "lnbits", "coinos", "revolut", "primal", "alby"):
             self.assertFalse(provider in designs)

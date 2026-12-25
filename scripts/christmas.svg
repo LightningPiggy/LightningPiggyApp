@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 800 289">
+  <title>Christmas Eve · Lightning Piggy</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#130e3d"/><stop offset=".47" stop-color="#374ba0"/>
+      <stop offset=".8" stop-color="#f897bb"/><stop offset="1" stop-color="#ffc9a9"/>
+    </linearGradient>
+    <linearGradient id="twilight">
+      <stop stop-color="#301538"/><stop offset=".32" stop-color="#301538" stop-opacity=".99"/>
+      <stop offset=".49" stop-color="#271b41" stop-opacity=".68"/><stop offset=".635" stop-color="#261846" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bank"><stop offset=".64" stop-color="#29235b" stop-opacity=".85"/><stop offset=".87" stop-color="#29235b" stop-opacity=".72"/><stop offset="1" stop-color="#29235b" stop-opacity="0"/></linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#ffd578" stop-opacity=".85"/><stop offset="1" stop-color="#ffb693" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="snow" width="93" height="81" patternUnits="userSpaceOnUse" patternTransform="rotate(-17)">
+      <g fill="#e1faff">
+        <circle cx="7" cy="5" r="2"/><circle cx="75" cy="36" r="3"/>
+        <circle cx="38" cy="60" r="1.5"/><circle cx="45" cy="14" r="1.5"/>
+      </g>
+    </pattern>
+    <path id="spark" fill="#fff8b6" d="M0-12Q2-2 9 0Q2 2 0 12Q-2 2-9 0Q-2-2 0-12Z"/>
+    <g id="fir" stroke-linejoin="round">
+      <path d="M0 0L-30 52H-18L-43 92H-26L-57 141Q0 156 57 141L26 92H43L18 52H30Z" fill="#12576e"/>
+      <path d="M0 0L-23 39L-9 34L0 40L11 33L23 39ZM-18 52L-36 81L-15 76L0 84L15 76L36 81L18 52L0 60ZM-28 93L-49 128L-26 121L0 131L26 121L49 128L28 93L0 104Z" fill="#d0f9ff"/>
+      <path d="M0 18L-13 51L0 57L13 51ZM0 55L-23 93L0 100L23 93ZM0 97L-32 145Q0 151 32 145Z" fill="#238786"/>
+    </g>
+    <g id="cabin" stroke="#483059" stroke-width="4" stroke-linejoin="round">
+      <path d="M0 0V-45H84V0" fill="#a34e66"/>
+      <path d="M52-54V-74H68V-42" fill="#824665"/>
+      <path d="M-9-39L24-70H68L95-39H52L24-59L-1-36Z" fill="#fff7ed"/>
+      <path d="M14-12V-33H33V-12ZM56-12V-33H71V-12Z" fill="#ffda66"/>
+      <path d="M23-32V-12M13-22H34" stroke-width="2"/>
+    </g>
+    <g id="parcel" stroke="#382038" stroke-width="4" stroke-linejoin="round">
+      <rect x="-24" y="-25" width="48" height="45" rx="4" fill="currentColor"/>
+      <rect x="-28" y="-30" width="56" height="12" rx="3" fill="currentColor"/>
+      <path d="M0-30Q-22-31-16-42Q-10-49 0-30Q14-50 18-40Q21-30 0-30ZM-5-30H5V20H-5Z" fill="#ffda40"/>
+    </g>
+  </defs>
+
+  <path fill="url(#sky)" d="M0-87H800V289H0Z"/>
+  <path fill="url(#snow)" d="M0-87H800V224H0Z"/>
+  <use xlink:href="#spark" transform="translate(440 43)"/>
+  <use xlink:href="#spark" transform="translate(478 94) scale(.64)"/>
+  <use xlink:href="#spark" transform="translate(673 24) scale(.72)"/>
+  <use xlink:href="#spark" transform="translate(726 -38)"/>
+  <use xlink:href="#spark" transform="translate(538 -54) scale(.8)"/>
+  <path transform="translate(-206 -3)" d="M691 55A30 30 0 1 1 662 9A27 27 0 0 0 691 55Z" fill="#fff1a7"/>
+  <path d="M0 194Q235 153 353 181T569 170T800 181V289H0Z" fill="#a3a6e4"/>
+  <use xlink:href="#fir" transform="translate(379 119) scale(.52)"/>
+  <use xlink:href="#fir" transform="translate(408 91) scale(.77)"/>
+  <use xlink:href="#cabin" transform="translate(423 210) scale(.8)"/>
+  <path d="M0 201Q262 163 497 209T800 191V289H0Z" fill="#e1e9ff"/>
+  <g transform="translate(752 60)">
+    <use xlink:href="#fir" transform="scale(1.15)"/>
+    <path d="M-30 54Q2 67 34 47M-45 100Q8 110 46 86M-56 146Q8 156 57 132" fill="none" stroke="#ffe597" stroke-width="3"/>
+    <g fill="#ff4584"><circle cx="-24" cy="56" r="6"/><circle cx="15" cy="58" r="6"/><circle cx="31" cy="95" r="6"/><circle cx="-9" cy="102" r="6"/></g>
+    <g fill="#ffe948"><circle cx="-6" cy="60" r="6"/><circle cx="32" cy="48" r="6"/><circle cx="-32" cy="102" r="6"/><circle cx="11" cy="102" r="6"/><circle cx="20" cy="144" r="6"/></g>
+    <circle r="50" fill="url(#glow)"/>
+    <path d="M0-22L7-7L24-6L11 6L14 22L0 14L-15 22L-11 5L-24-6L-7-7Z" fill="#ffe63f" stroke="#fff1a7" stroke-width="3"/>
+  </g>
+  <path d="M0 240Q390 180 560 223T800 211V289H0Z" fill="#fffcfc"/>
+  <path d="M0 245Q408 231 602 261T800 239V289H0Z" fill="#c6e8ff"/>
+  <path d="M0 210Q405 190 482 206Q542 217 556 289H0Z" fill="url(#bank)"/>
+  <path fill="url(#twilight)" d="M0-87H800V289H0Z"/>
+  <ellipse cx="631" cy="256" rx="133" ry="9" fill="#6277bd" opacity=".48"/>
+
+  <!-- Piggy and the sleigh -->
+  <g fill="none" stroke="#382038" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+    <g stroke-width="13"><path d="M575 218L558 244M688 219L673 244M521 248H715Q750 247 746 227"/></g>
+    <g stroke-width="6" stroke="#ffb930"><path d="M575 218L558 244M688 219L673 244M521 248H715Q750 247 746 227"/></g>
+    <use xlink:href="#parcel" color="#2ce6bc" transform="translate(529 167) rotate(-13)"/>
+    <use xlink:href="#parcel" color="#ab71f7" transform="translate(567 153) rotate(7) scale(.86)"/>
+    <path d="M566 187Q550 148 589 115L632 108Q663 150 652 202Z" fill="#09bfaa"/>
+    <path d="M634 149Q655 181 687 143" stroke-width="22"/>
+    <path d="M634 149Q655 181 687 143" stroke="#ff92ad" stroke-width="13"/>
+    <path d="M595 118Q555 86 525 107L506 97L511 116Q540 130 587 135Z" fill="#fa3156"/>
+    <path d="M538 104L534 119M554 107L550 122" stroke="#ffda51"/>
+    <path d="M572 120Q606 139 637 117Q663 124 646 142Q611 156 571 138Q563 129 572 120Z" fill="#fb3357"/>
+    <g transform="translate(38 17)">
+      <path d="M526 98Q504 29 564 26Q609 19 620 68Q651 74 637 100Q633 110 611 107Q574 135 536 109Z" fill="#ff98ad"/>
+      <ellipse cx="626" cy="87" rx="19" ry="17" fill="#ff6387"/>
+      <path d="M622 84v6m12-6v6" stroke-width="4"/>
+      <path d="M586 81q8-11 14 0m-20 15q8 11 17 2" stroke-width="4.3"/>
+      <ellipse cx="564" cy="87" rx="12" ry="7" fill="#fa607c" stroke="none"/>
+      <path d="M514 63Q503 38 495 51Q491 11 550 2Q588-4 617 43L526 75Z" fill="#ff2e54"/>
+      <path d="M509 79Q494 64 517 53Q568 29 613 32Q632 32 625 51Q559 51 522 79Q514 84 509 79Z" fill="#fff8f1"/>
+      <circle cx="491" cy="53" r="16" fill="#fff8f1"/>
+      <path d="M541 79Q521 98 510 68Q505 52 521 55Q541 56 541 79Z" fill="#ff91aa"/>
+    </g>
+    <path d="M504 178Q592 191 671 181Q703 177 704 155Q707 127 727 142Q739 155 722 159Q741 218 697 229H554Q519 225 504 178Z" fill="#e92850"/>
+    <path d="M506 175Q622 196 686 174Q699 170 699 155Q705 121 731 138Q744 153 730 164L720 156Q727 146 718 146Q712 147 712 158Q707 186 683 188Q588 204 503 186Q493 178 506 175Z" fill="#ffdb4f"/>
+    <path d="M553 218H592M644 218H691" stroke="#ff8191" stroke-width="4"/>
+    <path d="M610 180H631L621 199H638L606 232L614 210H598Z" fill="#ffe941" stroke-width="3"/>
+  </g>
+  <g fill="#fff">
+    <circle cx="489" cy="232" r="5"/><circle cx="504" cy="221" r="3"/><circle cx="469" cy="226" r="3"/><circle cx="496" cy="249" r="7"/>
+  </g>
+  <use xlink:href="#spark" transform="translate(697 91) scale(.75)"/>
+  <use xlink:href="#spark" transform="translate(776 240)"/>
+</svg>

@@ -94,7 +94,11 @@ THEMES = {
 
 from card_catalog import MOBILE_CARDS
 
-RIDES = (("Seaside Sunset", "skateboard"), ("Starlight City", "electric-car"))
+RIDES = (
+    ("Seaside Sunset", "skateboard"),
+    ("Starlight City", "electric-car"),
+    ("Christmas Eve", "christmas"),
+)
 for _, key in RIDES:
     THEMES[key] = THEMES["classic"]
 
