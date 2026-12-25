@@ -2,7 +2,7 @@
 
 ![Choose by card preview](previews.png)
 
-Select a wallet on the dashboard. Open **Settings → Wallet → Design**, browse the previews, tap a card and press **Save**. Here Holiday Fund changes from Clock to Tennis. Pocket Money keeps Meadow Ride.
+Select a wallet on the dashboard. Open **Settings → Wallet → Design**. Swipe left or right across the previews, or use the Previous and Next arrows. Tap a card and press **Save** to apply it to this wallet. Here Holiday Fund changes from Clock to Tennis. Pocket Money keeps Meadow Ride.
 
 ![Wallet settings, Design, previews and Tennis selected](choose.png)
 
@@ -16,7 +16,7 @@ The 800 × 480 desktop captures use sample data and a demo QR.
 
 - In Wallet, give the wallet a name and optionally set a goal in whole sats. Clear the target to hide progress. Progress counts only the selected wallet.
 - Open the [wallet menu](wallet-picker.png) beside the name or swipe across the card. Start away from the screen edge to leave the system gesture available. Screen Lock disables switching by touch.
-- Tap the amount to change units. Tap the receive code to enlarge it. Scroll Recent activity to see older payments.
+- Tap the amount to change units. Tap the receive code to [enlarge it](expanded-qr.png), then tap anywhere to return. Scroll Recent activity to see older payments.
 
 The cycling pig illustration is part of the Lightning Piggy project. See the [artwork licence](../../com.lightningpiggy.displaywallet/res/themes/LICENSE.txt).
 

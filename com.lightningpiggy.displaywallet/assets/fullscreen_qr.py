@@ -2,34 +2,29 @@ import lvgl as lv
 
 from mpos import Activity, DisplayMetrics, AppearanceManager
 
-class FullscreenQR(Activity):
-    # No __init__() so super.__init__() will be called automatically
 
+class FullscreenQR(Activity):
     def onCreate(self):
-        receive_qr_data = self.getIntent().extras.get("receive_qr_data")
-        qr_screen = lv.obj()
-        qr_screen.set_scrollbar_mode(lv.SCROLLBAR_MODE.OFF)
-        qr_screen.set_scroll_dir(lv.DIR.NONE)
-        # Explicit screen bg — otherwise LVGL's default dark-theme charcoal
-        # shows around the QR instead of matching the main display's pure
-        # black / pure white.
-        if AppearanceManager.is_light_mode():
-            qr_screen.set_style_bg_color(lv.color_white(), lv.PART.MAIN)
-        else:
-            qr_screen.set_style_bg_color(lv.color_black(), lv.PART.MAIN)
-        qr_screen.add_event_cb(lambda e: self.finish(),lv.EVENT.CLICKED,None)
-        big_receive_qr = lv.qrcode(qr_screen)
-        big_receive_qr.set_size(round(DisplayMetrics.min_dimension()*0.9))
-        if not AppearanceManager.is_light_mode():
-            big_receive_qr.set_dark_color(lv.color_white())
-            big_receive_qr.set_light_color(lv.color_black())
-            border_color = lv.color_black()
-        else:
-            big_receive_qr.set_dark_color(lv.color_black())
-            big_receive_qr.set_light_color(lv.color_white())
-            border_color = lv.color_white()
-        big_receive_qr.center()
-        big_receive_qr.set_style_border_color(border_color, lv.PART.MAIN)
-        big_receive_qr.set_style_border_width(round(DisplayMetrics.min_dimension()*0.1), lv.PART.MAIN);
-        big_receive_qr.update(receive_qr_data, len(receive_qr_data))
-        self.setContentView(qr_screen)
+        data = self.getIntent().extras["receive_qr_data"]
+        screen = lv.obj()
+        screen.remove_style_all()
+        screen.add_flag(lv.obj.FLAG.CLICKABLE)
+        screen.remove_flag(lv.obj.FLAG.SCROLLABLE)
+        background = lv.color_white() if AppearanceManager.is_light_mode() else lv.color_black()
+        screen.set_style_bg_color(background, 0)
+        screen.set_style_bg_opa(lv.OPA.COVER, 0)
+        screen.add_event_cb(lambda e: self.finish(), lv.EVENT.CLICKED, None)
+
+        # Let the entire screen, including the code, act as one dismiss target.
+        qr = lv.qrcode(screen)
+        qr.remove_flag(lv.obj.FLAG.CLICKABLE | lv.obj.FLAG.SCROLLABLE)
+        side = DisplayMetrics.min_dimension()
+        margin = side // 10
+        qr.set_size(side - 2 * margin)
+        qr.set_dark_color(lv.color_black())
+        qr.set_light_color(lv.color_white())
+        qr.set_style_border_color(lv.color_white(), 0)
+        qr.set_style_border_width(margin, 0)
+        qr.center()
+        qr.update(data, len(data))
+        self.setContentView(screen)
