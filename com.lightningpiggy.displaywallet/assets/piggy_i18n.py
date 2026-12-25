@@ -3,6 +3,7 @@ import json
 
 LANGUAGES = (
     ("English", "en"),
+    ("Français", "fr"),
 )
 PREFERENCE = "language_override"
 _CATALOGUE_DIR = "apps/com.lightningpiggy.displaywallet/res/values/"
