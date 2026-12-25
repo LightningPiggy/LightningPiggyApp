@@ -4,7 +4,7 @@ import lvgl as lv
 from displaywallet import DisplayWallet
 from mpos import SharedPreferences, DisplayMetrics
 from mpos.ui import view, back_screen
-from mpos.ui.testing import wait_for_render
+from mpos.ui.testing import simulate_click, simulate_drag, wait_for_render
 
 
 class TestDesignChoice(unittest.TestCase):
@@ -31,6 +31,20 @@ class TestDesignChoice(unittest.TestCase):
         picker = view.screen_stack[-1][0]
         self.assertEqual(picker.selected, "clock")
         self.assertTrue(len(picker.tiles) <= 6)
+        # Cross tile boundaries and wrap around without selecting or saving.
+        for start, end, expected in ((240, 80, 1), (80, 240, 0), (80, 240, picker.pages - 1), (240, 80, 0)):
+            simulate_drag(start, 80, end, 84)
+            wait_for_render(iterations=10)
+            self.assertEqual(picker.page, expected)
+            self.assertEqual(picker.selected, "clock")
+        # A vertical drag or an incomplete swipe must not select Meadow Ride.
+        simulate_drag(80, 80, 82, 155)
+        simulate_drag(80, 80, 100, 80)
+        self.assertEqual(picker.page, 0)
+        self.assertEqual(picker.selected, "clock")
+        simulate_click(80, 80)
+        self.assertEqual(picker.selected, "classic")
+        self.assertEqual(app.prefs.get_string("wallet_style_2"), "clock")
         for _ in range(picker.pages):
             for key, tile, label, name in picker.tiles:
                 if key == "tennis":

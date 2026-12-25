@@ -185,6 +185,15 @@ def _wallet_names(prefs, slots=(1, 2)):
     return [str(slots[i]) + " · " + name if names.count(name) > 1 else name for i, name in enumerate(names)]
 
 
+def _pointer_position():
+    device = lv.indev_active()
+    if device and device.get_type() == lv.INDEV_TYPE.POINTER:
+        point = lv.point_t()
+        device.get_point(point)
+        return point.x, point.y
+    return None
+
+
 def _wallet_swipe(start, end, width, edge):
     # The OS owns the left and top edges. Leave the opposite edge free too.
     x, y = start
@@ -194,8 +203,6 @@ def _wallet_swipe(start, end, width, edge):
     if abs(dx) < max(28, width // 10) or abs(dx) < 2 * abs(dy):
         return 0
     return 1 if dx < 0 else -1
-
-
 
 
 def design_name(prefs, suffix):
@@ -243,6 +250,8 @@ class DesignPicker(Activity):
         screen.set_style_bg_opa(lv.OPA.COVER, 0)
         screen.remove_flag(lv.obj.FLAG.SCROLLABLE)
         self.grid = _box(screen, 0, bar, w, h - 2 * bar, bg)
+        self._swipe_start = None
+        self._bind_preview(self.grid)
         self._button(screen, lv.SYMBOL.LEFT, gap, 0, bar, bar, lambda e: self.finish())
         title = _label(screen, self.setting["title"], bar + gap, 0, w - 2 * (bar + gap), bar, self.font, self.ink)
         title.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
@@ -266,6 +275,29 @@ class DesignPicker(Activity):
         box.add_flag(lv.obj.FLAG.CLICKABLE)
         box.add_event_cb(callback, lv.EVENT.CLICKED, None)
         add_focus_border(box)
+
+    def _bind_preview(self, box, key=None):
+        # Keep the press on its starting card even when crossing other cards.
+        box.add_flag(lv.obj.FLAG.CLICKABLE | lv.obj.FLAG.PRESS_LOCK)
+        box.add_event_cb(self._preview_press, lv.EVENT.PRESSED, None)
+        box.add_event_cb(lambda e: self._preview_click(key), lv.EVENT.CLICKED, None)
+
+    def _preview_press(self, event):
+        self._swipe_start = _pointer_position()
+
+    def _preview_click(self, key):
+        # LVGL also sends CLICKED after a drag on a non-scrolling widget.
+        start, end = self._swipe_start, _pointer_position()
+        self._swipe_start = None
+        if start is not None and end is not None:
+            step = _wallet_swipe(start, end, self.grid.get_width(), AppearanceManager.NOTIFICATION_BAR_HEIGHT)
+            if step and self.pages > 1:
+                self._turn(step)
+                return
+            if max(abs(end[i] - start[i]) for i in (0, 1)) >= 10:
+                return
+        if key is not None:
+            self._select(key)
 
     def _turn(self, step):
         self.page = (self.page + step) % self.pages
@@ -295,7 +327,8 @@ class DesignPicker(Activity):
             art.center()
             title = _label(tile, label, 0, h-caption-4, w-4, caption, self.font, self.ink)
             title.set_style_text_align(lv.TEXT_ALIGN.CENTER, 0)
-            self._bind(tile, lambda e, k=key: self._select(k))
+            self._bind_preview(tile, key)
+            add_focus_border(tile)
             self.tiles.append((key, tile, title, label))
         self._select(self.selected)
 
@@ -342,6 +375,7 @@ class Dashboard:
         self.slots = slots
         active = int(suffix[1:]) if suffix else 1
         self.slot = self.slots.index(active) if active in self.slots else 0
+        self._point = _pointer_position
         self.start = None
         self.dragged = False
         title_font = FontManager.getFont(size=16 if small else 24)
@@ -501,14 +535,6 @@ class Dashboard:
 
     def _pick(self, event):
         self._choose(self.picker.get_selected())
-
-    def _point(self):
-        device = lv.indev_active()
-        if device and device.get_type() == lv.INDEV_TYPE.POINTER:
-            point = lv.point_t()
-            device.get_point(point)
-            return point.x, point.y
-        return None
 
     def _press(self, event):
         self.start = self._point()

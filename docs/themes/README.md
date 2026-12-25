@@ -2,7 +2,7 @@
 
 ![Choose by card preview](previews.png)
 
-Select a wallet on the dashboard. Open **Settings → Wallet → Design**, browse the previews, tap a card and press **Save**. Here Holiday Fund changes from Clock to Tennis. Pocket Money keeps Meadow Ride.
+Select a wallet on the dashboard. Open **Settings → Wallet → Design**. Swipe left or right across the previews, or use the Previous and Next arrows. Tap a card and press **Save** to apply it to this wallet. Here Holiday Fund changes from Clock to Tennis. Pocket Money keeps Meadow Ride.
 
 ![Wallet settings, Design, previews and Tennis selected](choose.png)
 
