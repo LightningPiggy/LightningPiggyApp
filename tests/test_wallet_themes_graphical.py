@@ -50,7 +50,7 @@ class TestWalletThemes(unittest.TestCase):
         for size in ((320, 240), (240, 320), (800, 480), (1024, 600)):
             self.display.set_resolution(*size)
             DisplayMetrics.set_resolution(*size)
-            for name in ("classic", "clock", "mobile"):
+            for name in ("classic",):
                 app.prefs.values["wallet_style"] = name
                 app.show_wallet_screen()
                 app.display_balance(24880)
@@ -74,7 +74,7 @@ class TestWalletThemes(unittest.TestCase):
 
     def test_target_uses_only_this_wallet(self):
         app = self.wallet
-        app.prefs.values["wallet_style"] = "clock"
+        app.prefs.values["wallet_style"] = "classic"
         app.show_wallet_screen()
         app._other_wallet_key = "other"
         app._other_balance = 30000
@@ -89,7 +89,7 @@ class TestWalletThemes(unittest.TestCase):
         self.assertTrue(app.receive_qr.has_flag(lv.obj.FLAG.HIDDEN))
 
     def test_picker_and_invalid_targets(self):
-        self.assertEqual([key for label, key in options()], ["original", "classic", "clock", "mobile"])
+        self.assertEqual([key for label, key in options()], ["original", "classic"])
         for raw in (None, "", "0", "bad", "-12", "1.5", "9" * 20):
             self.assertEqual(target_sats(raw), 0)
         self.assertEqual(target_sats(" 30000 "), 30000)
@@ -105,7 +105,7 @@ class TestWalletThemes(unittest.TestCase):
         DisplayMetrics.set_resolution(320, 240)
         app = self.wallet
         app.prefs.values.update(
-            wallet_style="mobile",
+            wallet_style="classic",
             nwc_url="demo",
             hero_name="Savings",
             wallet_type_2="onchain",
