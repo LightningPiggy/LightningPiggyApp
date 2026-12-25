@@ -251,7 +251,7 @@ class Dashboard:
         self.app = app
         self.design = style
         self.colors = palette(style)
-        page, panel, text, muted, line, accent, card, ink, digits = self.colors[:9]
+        page, panel, text, muted, _, accent, card, ink, digits = self.colors[:9]
         display = lv.display_get_default()
         w, h = display.get_horizontal_resolution(), display.get_vertical_resolution()
         self.compact = small = w < 600 or h < 360
@@ -387,10 +387,7 @@ class Dashboard:
         self.count = _label(root, "", w // 2, start, w // 2 - p - icon_size - 4, caption_h, fine, muted, True)
         self.row_h = (h - start - caption_h - p // 2) // 3
         self.list_w = w - 2 * p
-        self.history = _box(root, p, start + caption_h, self.list_w, 3 * self.row_h, panel, r)
-        if page == panel:
-            self.history.set_style_border_width(1, 0)
-            self.history.set_style_border_color(lv.color_hex(line), 0)
+        self.history = _box(root, p, start + caption_h, self.list_w, 3 * self.row_h, page)
         self.history.add_flag(lv.obj.FLAG.SCROLLABLE)
         self.history.set_scroll_dir(lv.DIR.VER)
         self.history.set_style_bg_color(lv.color_hex(accent), lv.PART.SCROLLBAR)
@@ -510,14 +507,14 @@ class Dashboard:
         self.count.set_text("")
         self.more.add_flag(lv.obj.FLAG.HIDDEN)
         p, w, h = self.pad, self.list_w, self.row_h
-        text, muted, line = self.colors[2:5]
+        text, muted = self.colors[2:4]
         font = self.app.payments_label_fonts[self.app.payments_label_current_font]
         if self.compact and self.list_w < 260 and font.get_line_height() > 15:
             font = FontManager.getFont(size=12, emoji=True)
         elif font.get_line_height() > h - 2:
             font = FontManager.getFont(size=max(10, h - 6), emoji=True)
         if not payments:
-            status = _label(self.history, message.strip(), p, 0, w - 2 * p, h, font, muted)
+            status = _label(self.history, message.strip(), 0, 0, w, h, font, muted)
             status.set_height(lv.SIZE_CONTENT)
             status.set_long_mode(lv.label.LONG_MODE.WRAP)
             return
@@ -540,7 +537,5 @@ class Dashboard:
                 af = FontManager.getFont(size=12 if self.compact else 16)
             width = _width(amount, af) + 4
             memo = str(item.comment) if item.comment else ("Received" if item.amount_sats > 0 else "Sent")
-            if i:
-                _box(self.history, p, i * h, w - 2 * p, 1, line)
-            _label(self.history, memo.replace("\n", " "), p, i * h, w - width - 3 * p, h, font, text)
-            _label(self.history, amount, w - p - width, i * h, width, h, af, color, True)
+            _label(self.history, memo.replace("\n", " "), 0, i * h, w - width - p, h, font, text)
+            _label(self.history, amount, w - width, i * h, width, h, af, color, True)
