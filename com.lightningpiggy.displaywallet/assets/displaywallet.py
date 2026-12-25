@@ -2774,7 +2774,7 @@ class DisplayWallet(Activity):
             self.receive_qr.update(self.receive_qr_data, len(self.receive_qr_data))
             self.receive_qr.remove_flag(lv.obj.FLAG.HIDDEN)
             if self.dashboard:
-                self.dashboard.receive.set_text("Receive")
+                self.dashboard.show_receive(True)
             painted_anything = True
         if painted_anything:
             print("Cache: painted slot '{}' from disk".format(slot_key))
@@ -3234,7 +3234,7 @@ class DisplayWallet(Activity):
             view.balance(self.balance_label.get_text(), self.balance_unit_label.get_text(),
                          getattr(self, "_last_balance", None))
             view.activity(self.payments_label.get_text(), self._displayed_payments)
-            view.receive.set_text("Receive" if self.receive_qr_data else "No QR")
+            view.show_receive(bool(self.receive_qr_data))
         else:
             self.receive_qr.set_size(DisplayMetrics.pct_of_width(self.receive_qr_pct_of_display))
             self.receive_qr.align(lv.ALIGN.TOP_RIGHT, -8, 8)
@@ -3914,7 +3914,7 @@ class DisplayWallet(Activity):
         # onResume so the previous wallet's QR doesn't linger on screen).
         self.receive_qr.remove_flag(lv.obj.FLAG.HIDDEN)
         if getattr(self, "dashboard", None):
-            self.dashboard.receive.set_text("Receive")
+            self.dashboard.show_receive(True)
 
     def error_cb(self, error):
         if self.wallet and self.wallet.is_running():
