@@ -19,6 +19,7 @@ from nwc_wallet import NWCWallet
 from onchain_wallet import OnchainWallet
 from wallet import ensure_lightning_prefix
 import piggy_scan_checks
+from coinos_setup import CoinosSetup, empty_wallet
 
 def _apply_screen_theme(screen):
     """Force an explicit screen bg that matches the app's main display colour —
@@ -729,6 +730,10 @@ class WalletSettingsActivity(SettingsActivity):
         has_card = lambda row: self.prefs.get_string(design, "original") != "original"
         self.settings = [
             wallet_type_setting,
+            {"title": "Create Coinos wallet", "key": "__coinos" + s,
+             "ui": "activity", "activity_class": CoinosSetup, "suffix": s,
+             "should_show": lambda row: empty_wallet(self.prefs, s),
+             "placeholder": "Custodial · register on your phone"},
             {"title": "Wallet name", "key": "hero_name" + s,
              "placeholder": "Name shown in the wallet menu"},
             {"title": "Design", "key": design, "ui": "radiobuttons",
