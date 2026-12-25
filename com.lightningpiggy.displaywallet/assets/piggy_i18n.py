@@ -5,6 +5,7 @@ LANGUAGES = (
     ("English", "en"),
     ("Français", "fr"),
     ("Español", "es"),
+    ("Magyar", "hu"),
 )
 PREFERENCE = "language_override"
 _CATALOGUE_DIR = "apps/com.lightningpiggy.displaywallet/res/values/"
