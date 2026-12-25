@@ -12,6 +12,7 @@ like, which is the usual case of scanning the wrong QR code.
 Firmware without `scan_check` support ignores the key: no warning, no harm.
 """
 
+from piggy_i18n import message, tr
 from onchain_wallet import (
     classify_credential,
     _is_valid_bech32_address,
@@ -24,9 +25,9 @@ _BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 _LUD16_NAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-_.+"
 _DOMAIN_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-."
 
-_CHECK_HINT = "Check that you scanned the right QR code."
-_SPACES_WARNING = ("This has spaces at the start or end, which the wallet can't use. "
-                   "Remove them, or check that you scanned the right QR code.")
+_CHECK_HINT = message("Check that you scanned the right QR code.")
+_SPACES_WARNING = (message("This has spaces at the start or end, which the wallet can't use. "
+                   "Remove them, or check that you scanned the right QR code."))
 
 
 def _is_hex(s, length):
@@ -134,9 +135,9 @@ def _lnurl_kind(s):
 
 
 _LNURL_KIND_NAMES = {
-    "withdraw": "an LNURL withdraw link",
-    "login": "an LNURL login code",
-    "channel": "an LNURL channel request",
+    "withdraw": message("an LNURL withdraw link"),
+    "login": message("an LNURL login code"),
+    "channel": message("an LNURL channel request"),
 }
 
 
@@ -230,50 +231,50 @@ def describe(text):
     s = (text or "").strip()
     low = s.lower()
     if low.startswith(("nostr+walletconnect:", "nwc:")):
-        return "a Nostr Wallet Connect link"
+        return message("a Nostr Wallet Connect link")
     inner = _strip_lightning_scheme(s)
     inner_low = inner.lower()
     if _is_lightning_address(inner):
-        return "a Lightning Address"
+        return message("a Lightning Address")
     nostr = low[6:] if low.startswith("nostr:") else low
     if nostr.startswith(("npub1", "nsec1", "nprofile1")):
-        return "a Nostr key"
+        return message("a Nostr key")
     if nostr.startswith(("note1", "nevent1", "naddr1")):
-        return "a Nostr post link"
+        return message("a Nostr post link")
     if low.startswith("nostr:"):
-        return "a Nostr link"
+        return message("a Nostr link")
     address = _bitcoin_uri_address(s)
     if address is not None and _is_one_time_request(s):
-        return "a one-time payment request"
+        return message("a one-time payment request")
     if address:
         if _is_silent_payment_address(address):
-            return "a silent payment address"
-        return "a Bitcoin address"
+            return message("a silent payment address")
+        return message("a Bitcoin address")
     if address == "":
         if _bip321_query_address(s):
-            return "a Bitcoin address"
+            return message("a Bitcoin address")
         for name in ("lightning", "lno"):
             payload = _query_param(s, name)
             if payload and not payload.lower().startswith("bitcoin:"):
                 return describe(payload)
         if _query_param(s, "sp"):
-            return "a silent payment address"
+            return message("a silent payment address")
         return None
     if _is_bitcoin_address(s):
-        return "a Bitcoin address"
+        return message("a Bitcoin address")
     if _is_silent_payment_address(s):
-        return "a silent payment address"
+        return message("a silent payment address")
     if s[:4] in _XPUB_PREFIXES:
-        return "an xpub"
+        return message("an xpub")
     if inner_low.startswith(("lnbc", "lntb", "lnsb")):
-        return "a one-time Lightning invoice"
+        return message("a one-time Lightning invoice")
     if inner_low.startswith("lno1"):
-        return "a BOLT12 offer"
+        return message("a BOLT12 offer")
     kind = _lnurl_kind(inner)
     if kind:
         return _LNURL_KIND_NAMES[kind]
     if inner_low.startswith(("lnurl1", "lnurlp://")):
-        return "an LNURL"
+        return message("an LNURL")
     if low.startswith(("http://", "https://")):
         # LUD-01 fallback links carry the Lightning code in ?lightning=.
         payload = _query_param(s, "lightning")
@@ -281,13 +282,13 @@ def describe(text):
             found = describe(payload)
             if found:
                 return found
-        return "a web address"
+        return message("a web address")
     if low.startswith(("ws://", "wss://")):
-        return "a relay address"
+        return message("a relay address")
     if _is_hex(s, 32):
-        return "an LNbits key"
+        return message("an LNbits key")
     if _is_hex(s, 64):
-        return "a 64-character key"
+        return message("a 64-character key")
     return None
 
 
@@ -296,37 +297,37 @@ def _warning(expected, text, same_kind=()):
     describe() results that are the right kind of code but malformed."""
     found = describe(text)
     if found and found in same_kind:
-        return "This looks like %s, but part of it is missing or wrong. %s" % (found, _CHECK_HINT)
+        return tr("This looks like %s, but part of it is missing or wrong. %s") % (tr(found), tr(_CHECK_HINT))
     if found:
-        return "This QR code looks like %s, not %s. %s" % (found, expected, _CHECK_HINT)
-    return "This doesn't look like %s. %s" % (expected, _CHECK_HINT)
+        return tr("This QR code looks like %s, not %s. %s") % (tr(found), tr(expected), tr(_CHECK_HINT))
+    return tr("This doesn't look like %s. %s") % (tr(expected), tr(_CHECK_HINT))
 
 
 def _server_url_check(expected, example):
     def check(text):
         if _is_padded(text):
-            return _SPACES_WARNING
+            return tr(_SPACES_WARNING)
         s = text or ""
         if not _is_web_url(s):
             return _warning(expected, s, ("a web address",))
         if "?" in s or "#" in s:
-            return ("This web address has extra parts after the server name. "
-                    "Enter only the server address, like %s." % example)
+            return (tr("This web address has extra parts after the server name. "
+                    "Enter only the server address, like %s.") % example)
         return True
     return check
 
 
-check_lnbits_url = _server_url_check("an LNbits server address", "https://demo.lnbits.com")
-check_blockbook_url = _server_url_check("a Blockbook server address", "https://btc1.trezor.io")
+check_lnbits_url = _server_url_check(message("an LNbits server address"), "https://demo.lnbits.com")
+check_blockbook_url = _server_url_check(message("a Blockbook server address"), "https://btc1.trezor.io")
 
 
 def check_lnbits_readkey(text):
     if _is_padded(text):
-        return _SPACES_WARNING
+        return tr(_SPACES_WARNING)
     s = text or ""
     if _is_hex(s, 32):
         return True
-    return _warning("an LNbits read key", s)
+    return _warning(message("an LNbits read key"), s)
 
 
 def check_lightning_address(text):
@@ -334,9 +335,9 @@ def check_lightning_address(text):
     if _is_static_lightning_code(s):
         return True
     if s.lower().startswith("bitcoin:") and _is_one_time_request(s):
-        return ("This is a one-time payment request, with an amount or an "
+        return (tr("This is a one-time payment request, with an amount or an "
                 "invoice in it. Scan your Lightning Address or another "
-                "reusable receive code instead.")
+                "reusable receive code instead."))
     # Unified QRs (bitcoin:...?lightning=LNURL...) and the LUD-01 https
     # fallback (https://...?lightning=LNURL...) carry the Lightning code in
     # a query parameter; the wallet shows them as they are.
@@ -345,12 +346,12 @@ def check_lightning_address(text):
             payload = _query_param(s, name)
             if payload and _is_static_lightning_code(payload):
                 return True
-    return _warning("a Lightning Address", s, ("a Lightning Address", "an LNURL", "a BOLT12 offer"))
+    return _warning(message("a Lightning Address"), s, ("a Lightning Address", "an LNURL", "a BOLT12 offer"))
 
 
 def check_nwc_url(text):
     if _is_padded(text):
-        return _SPACES_WARNING
+        return tr(_SPACES_WARNING)
     s = text or ""
     from nwc_wallet import NWCWallet
     try:
@@ -358,7 +359,7 @@ def check_nwc_url(text):
         NWCWallet.parse_nwc_url(None, s)
         return True
     except Exception:
-        return _warning("a Nostr Wallet Connect link", s, ("a Nostr Wallet Connect link",))
+        return _warning(message("a Nostr Wallet Connect link"), s, ("a Nostr Wallet Connect link",))
 
 
 def check_xpub_or_address(text):
@@ -370,16 +371,16 @@ def check_xpub_or_address(text):
         pass
     address = _bitcoin_uri_address(s)
     if address and _is_bitcoin_address(address):
-        return ('This is a "bitcoin:" payment link. Enter just the address, '
-                'without "bitcoin:" at the start or anything after a "?".')
+        return (tr('This is a "bitcoin:" payment link. Enter just the address, '
+                'without "bitcoin:" at the start or anything after a "?".'))
     if address == "" and _bip321_query_address(s):
-        return ('This is a "bitcoin:" payment link. Enter just the address, '
-                'the part that starts with %s.' % _bip321_query_address(s)[:4])
+        return (tr('This is a "bitcoin:" payment link. Enter just the address, '
+                'the part that starts with %s.') % _bip321_query_address(s)[:4])
     prefix = _embedded_xpub(s)
     if prefix:
-        return ("This has extra text around the key. Enter just the part "
-                "that starts with %s." % prefix)
-    return _warning("an xpub or Bitcoin address", s, ("an xpub", "a Bitcoin address"))
+        return (tr("This has extra text around the key. Enter just the part "
+                "that starts with %s.") % prefix)
+    return _warning(message("an xpub or Bitcoin address"), s, ("an xpub", "a Bitcoin address"))
 
 
 def check_bitcoin_address(text):
@@ -387,8 +388,8 @@ def check_bitcoin_address(text):
     address = _bitcoin_uri_address(s)
     target = s if address is None else address
     if address is not None and _is_one_time_request(s):
-        return ("This is a one-time payment request, with an amount or an "
-                "invoice in it. Scan your wallet's plain receive address instead.")
+        return (tr("This is a one-time payment request, with an amount or an "
+                "invoice in it. Scan your wallet's plain receive address instead."))
     if _is_bitcoin_address(target) or _is_silent_payment_address(target):
         return True
     if address == "":
@@ -403,7 +404,7 @@ def check_bitcoin_address(text):
             payload = _query_param(s, name)
             if payload and _is_static_lightning_code(payload):
                 return True
-    return _warning("a Bitcoin address", s, ("a Bitcoin address", "a silent payment address"))
+    return _warning(message("a Bitcoin address"), s, ("a Bitcoin address", "a silent payment address"))
 
 # Wallet setting keys (without the slot suffix) and their checks.
 SCAN_CHECKS = {

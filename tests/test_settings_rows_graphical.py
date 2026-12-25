@@ -39,8 +39,8 @@ PREFS_NAME = "com.lightningpiggy.displaywallet.test_settings_rows"
 LOCK_ON = "On - tapping disabled"
 LOCK_OFF = "Off - tapping changes display"
 
-COMBINED_ON = "On - Lightning + On-chain in both wallets"
-COMBINED_OFF = "Off - each wallet shows its own balance"
+COMBINED_ON = "On - Lightning + On-chain"
+COMBINED_OFF = "Off - separate balances"
 
 
 def _render():
@@ -293,16 +293,33 @@ class TestMainSettingsRows(unittest.TestCase):
     def _titles(self):
         return [s["title"] for s in self.main.settings]
 
+    def test_language_picker_saves_codes_and_rebuilds_main_rows(self):
+        import piggy_i18n as i18n
+        self._open_settings()
+        for label, code in i18n.language_setting()["ui_options"][1:] + [("System default", "system")]:
+            row = self._setting(i18n.PREFERENCE)
+            self.main.startSettingActivity(row)
+            _render()
+            picker = view.screen_stack[-1][0]
+            options = [value for _, value in row["ui_options"]]
+            picker.active_radio_index = options.index(code)
+            picker.save_input()
+            _render()
+            self.assertEqual(self.prefs.get_string(i18n.PREFERENCE), code)
+            self.assertEqual(self._setting("wallet_type")["title"], i18n.tr("Wallet"))
+            expected = label if code != "system" else "System default (English)"
+            self.assertEqual(self._row(i18n.tr("Language")), expected)
+
     def test_order_with_two_wallets(self):
         self._put_wallets()
         self._open_settings()
         self.assertEqual(self._titles(), [
-            "Wallet", "Customise", "Combined Balance", "Switch to Lightning", "Screen Lock"])
+            "Wallet", "Customise", "Language", "Combined Balance", "Switch to Lightning", "Screen Lock"])
 
     def test_order_with_one_wallet(self):
         self._open_settings()
         self.assertEqual(self._titles(), [
-            "Wallet", "Customise", "Screen Lock", "Add an on-chain wallet"])
+            "Wallet", "Customise", "Language", "Screen Lock", "Add an on-chain wallet"])
 
     def test_combined_balance_row_needs_two_wallets(self):
         editor = self.prefs.edit()

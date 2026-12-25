@@ -2,6 +2,7 @@ import hashlib
 import json
 import time
 
+from piggy_i18n import WalletError, message
 from mpos import TaskManager, DownloadManager
 
 from wallet import Wallet
@@ -334,16 +335,16 @@ class OnchainWallet(Wallet):
             net = received - sent
             epoch_time = tx.get("blockTime") or int(time.time())
             date_str = self._format_date(epoch_time)
-            status_str = "confirmed" if confirmed else "pending"
+            status_str = message("confirmed") if confirmed else message("pending")
 
             if all_inputs_ours and all_outputs_ours:
                 # All inputs + outputs ours — classic self-transfer, fee-only loss.
                 fee = _try_int(tx.get("fees", "0"))
-                comment = "{} self-transfer".format(date_str).strip()
-                payments.add(Payment(epoch_time, -fee, comment))
+                comment = "{} {}".format(date_str, message("self-transfer")).strip()
+                payments.add(Payment(epoch_time, -fee, comment, generated=True))
             else:
                 comment = "{} {}".format(date_str, status_str).strip()
-                payments.add(Payment(epoch_time, net, comment))
+                payments.add(Payment(epoch_time, net, comment, generated=True))
 
         return payments, any_unconfirmed
 
@@ -471,13 +472,12 @@ class OnchainWallet(Wallet):
                     url, headers={"User-Agent": self._USER_AGENT})
         except Exception as e:
             # Scrub xpub from error message for the same reason.
-            raise RuntimeError(
-                "fetch_balance: GET to {} failed: {}".format(self.blockbook_url, e))
+            raise WalletError("fetch_balance: GET to {} failed: {}", self.blockbook_url, e)
 
         try:
             response = json.loads(response_bytes.decode("utf-8"))
         except Exception as e:
-            raise RuntimeError("Could not parse Blockbook response as JSON: {}".format(e))
+            raise WalletError("Could not parse Blockbook response as JSON: {}", e)
 
         # Balance: confirmed + mempool (Blockbook returns strings; unconfirmed may be negative)
         balance = (_try_int(response.get("balance", "0"))

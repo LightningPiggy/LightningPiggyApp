@@ -8,6 +8,8 @@
 # MicroPythonOS NumberFormat preference (US "1,234", EU "1.234", etc.) so
 # transaction amounts match the balance label's separator style.
 
+from piggy_i18n import tr
+
 try:
     from mpos import NumberFormat
     _HAVE_NUMBER_FORMAT = True
@@ -54,30 +56,33 @@ def format_sats_as(sats, decimals):
 class Payment:
     use_symbol = False  # When True, use ₿ prefix instead of "sats" suffix
 
-    def __init__(self, epoch_time, amount_sats, comment):
+    def __init__(self, epoch_time, amount_sats, comment, generated=False):
         self.epoch_time = epoch_time
         self.amount_sats = amount_sats
         self.comment = comment
+        self.generated = generated
+
+    def _display_comment(self):
+        # Wallet-generated captions keep their original cache and sort keys.
+        # Never pass a sender's memo through the catalogue.
+        if not self.generated:
+            return self.comment
+        if self.comment == "Time to Start Stacking!":
+            return tr(self.comment)
+        parts = self.comment.rsplit(" ", 1)
+        parts[-1] = tr(parts[-1])
+        return " ".join(parts)
 
     def __str__(self):
         amount_str = _format_sats(self.amount_sats)
         if Payment.use_symbol:
-            if not self.comment:
-                verb = "spent"
-                if self.amount_sats > 0:
-                    verb = "received!"
-                return f"₿{amount_str} {verb}"
-            return f"₿{amount_str}: {self.comment}"
+            amount = "₿" + amount_str
         else:
-            sattext = "sats"
-            if self.amount_sats == 1:
-                sattext = "sat"
-            if not self.comment:
-                verb = "spent"
-                if self.amount_sats > 0:
-                    verb = "received!"
-                return f"{amount_str} {sattext} {verb}"
-            return f"{amount_str} {sattext}: {self.comment}"
+            amount = amount_str + (" sat" if self.amount_sats == 1 else " sats")
+        if self.comment:
+            return f"{amount}: {self._display_comment()}"
+        template = tr("{} received!") if self.amount_sats > 0 else tr("{} spent")
+        return template.format(amount)
 
     def __eq__(self, other):
         if not isinstance(other, Payment):

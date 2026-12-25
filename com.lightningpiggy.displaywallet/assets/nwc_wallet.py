@@ -7,6 +7,7 @@
 
 import json
 
+from piggy_i18n import tr
 from mpos.util import urldecode
 
 from nostr_service import NostrManager
@@ -106,12 +107,13 @@ class NWCWallet(Wallet):
         try:
             mgr.configure_nwc(self.nwc_url)
         except Exception as e:
-            self.handle_error("Couldn't configure NWC: {}".format(e))
+            self.handle_error(tr("Couldn't configure NWC: {}").format(e))
             import sys
             sys.print_exception(e)
 
     def _mgr_error_cb(self, message):
-        self.handle_error(message)
+        self.handle_error(tr("Could not connect to any Nostr relay.")
+                          if message == "Could not connect to any Nostr relay." else message)
 
     def _mgr_balance_cb(self, new_balance):
         self._count_balance_reply()
