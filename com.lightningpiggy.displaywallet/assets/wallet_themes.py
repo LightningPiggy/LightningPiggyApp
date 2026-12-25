@@ -1,4 +1,4 @@
-"""Wallet styles. Each theme has light and dark colours and indexed card backgrounds."""
+"""Wallet designs. Each card shares the same controls and light/dark appearance."""
 
 import lvgl as lv
 from mpos import AppearanceManager, FontManager, NumberFormat, add_focus_border
@@ -92,12 +92,27 @@ THEMES = {
 }
 
 
+from card_catalog import MOBILE_CARDS
+
+# Extra cards share the same page, settings, and controls as Piggy.
+# The build script bakes each gradient and illustration into one indexed PNG.
+_DARK_INK = set()
+for _, key, dark_ink in MOBILE_CARDS:
+    THEMES[key] = THEMES["mobile"]
+    if dark_ink:
+        _DARK_INK.add(key)
+
+
 def options():
-    return [("Original", "original")] + [(k[0].upper() + k[1:], k) for k in sorted(THEMES)]
+    return [("Original", "original"), ("Classic bike", "classic"), ("Clock", "clock"),
+            ("Piggy", "mobile")] + [(name, key) for name, key, _ in MOBILE_CARDS]
 
 
 def palette(style):
-    return THEMES[style][0 if AppearanceManager.is_light_mode() else 1]
+    colors = THEMES[style][0 if AppearanceManager.is_light_mode() else 1]
+    if style in _DARK_INK:
+        return colors[:7] + (0x241A0D, 0x241A0D) + colors[9:]
+    return colors
 
 
 def style_settings(screen, settings, style):
@@ -153,15 +168,15 @@ def _width(text, font):
     return p.x
 
 
-def _wallet_names(prefs):
+def _wallet_names(prefs, slots=(1, 2)):
+    from wallet_cache import slot_suffix
     names = []
-    for suffix in ("", "_2"):
+    for number in slots:
+        suffix = slot_suffix(number)
         name = (prefs.get_string("hero_name" + suffix) or "").replace("\n", " ").replace("\r", " ").strip()
         fallback = "On-chain" if prefs.get_string("wallet_type" + suffix) == "onchain" else "Lightning"
         names.append(name or fallback)
-    if names[0] == names[1]:
-        return ["1 · " + names[0], "2 · " + names[1]]
-    return names
+    return [str(slots[i]) + " · " + name if names.count(name) > 1 else name for i, name in enumerate(names)]
 
 
 def _wallet_swipe(start, end, width, edge):
@@ -180,6 +195,7 @@ class Dashboard:
 
     def __init__(self, app, style, suffix):
         self.app = app
+        self.design = style
         self.colors = palette(style)
         page, panel, text, muted, line, accent, card, ink, digits = self.colors[:9]
         display = lv.display_get_default()
@@ -199,14 +215,17 @@ class Dashboard:
         prefs = app.prefs
         title = prefs.get_string("hero_name" + suffix) or "Lightning Piggy"
         self.picker = None
-        self.slot = 1 if suffix else 0
+        from displaywallet import _configured_slots
+        self.slots = _configured_slots(prefs)
+        active = int(suffix[1:]) if suffix else 1
+        self.slot = self.slots.index(active) if active in self.slots else 0
         self.start = None
         self.dragged = False
         title_font = FontManager.getFont(size=16 if small else 24)
         left = 2 * p + 24
         limit = w - head - left - 2 * p
-        if app._slot_has_credentials(2) and not app._is_screen_locked():
-            names = _wallet_names(prefs)
+        if len(self.slots) > 1 and active in self.slots and not app._is_screen_locked():
+            names = _wallet_names(prefs, self.slots)
             picker = self.picker = lv.dropdown(root)
             picker.set_options("\n".join(names))
             picker.set_selected(self.slot)
@@ -253,7 +272,7 @@ class Dashboard:
         hero.add_event_cb(self._release, lv.EVENT.RELEASED, None)
         self.art = art = lv.image(hero)
         name = style + ("-compact" if small else "")
-        if style != "mobile" and not AppearanceManager.is_light_mode():
+        if style in ("classic", "clock") and not AppearanceManager.is_light_mode():
             name += "-dark"
         art.set_src(app.ICON_PATH + "res/themes/" + name + ".png")
         art.update_layout()
@@ -345,10 +364,10 @@ class Dashboard:
     def _choose(self, slot):
         if self.picker is None or self.app._is_screen_locked():
             return
-        if slot == self.slot or self.app.prefs.get_string("active_wallet_slot", "1") != str(self.slot + 1):
+        if slot == self.slot or not 0 <= slot < len(self.slots):
             return
-        if self.app._slot_has_credentials(slot + 1):
-            self.app._on_boot_button_short_press()
+        if self.app.prefs.get_string("active_wallet_slot", "1") == str(self.slots[self.slot]):
+            self.app._select_wallet(self.slots[slot])
 
     def _pick(self, event):
         self._choose(self.picker.get_selected())
@@ -374,8 +393,8 @@ class Dashboard:
         direction = _wallet_swipe(
             start, end, self.root.get_width(), AppearanceManager.NOTIFICATION_BAR_HEIGHT
         )
-        if direction:
-            self._choose((self.slot + direction) % 2)
+        if direction and self.picker is not None:
+            self._choose((self.slot + direction) % len(self.slots))
 
     def _tap(self, event):
         if not self.dragged:

@@ -43,11 +43,8 @@ class TestSlotSuffix(unittest.TestCase):
         self.assertEqual(wallet_cache.slot_suffix(2), "_2")
         self.assertEqual(wallet_cache.slot_suffix("2"), "_2")
 
-    def test_unknown_slot_treated_as_slot_1(self):
-        # Defensive default: anything other than "2" / 2 means slot 1.
-        # This keeps the cache from accidentally writing to a "_3" slot
-        # if a future pref ends up with a bogus value.
-        self.assertEqual(wallet_cache.slot_suffix(99), "")
+    def test_more_slots_and_invalid_values(self):
+        self.assertEqual(wallet_cache.slot_suffix(99), "_99")
         self.assertEqual(wallet_cache.slot_suffix("garbage"), "")
 
 
@@ -74,6 +71,12 @@ class TestComputeSlotKey(unittest.TestCase):
 
 @unittest.skipUnless(_HAVE_WALLET_CACHE, "wallet_cache module not available")
 class TestComputeFingerprints(unittest.TestCase):
+    def test_third_nwc_uses_its_own_credentials(self):
+        prefs = _StubPrefs({"nwc_url": "first", "nwc_url_3": "third"})
+        original = wallet_cache.compute_fingerprints("nwc", prefs, slot=3)
+        changed = _StubPrefs({"nwc_url": "first", "nwc_url_3": "changed"})
+        self.assertNotEqual(original, wallet_cache.compute_fingerprints("nwc", changed, slot=3))
+
     def test_lnbits_slot_aware_pref_reads(self):
         prefs = _StubPrefs({
             "lnbits_url": "https://lnbits.example.com",

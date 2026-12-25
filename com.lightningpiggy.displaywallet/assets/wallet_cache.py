@@ -17,7 +17,7 @@ Cache layout (cache.json):
     }
 
 The `slot_key` combines wallet *type* with the user-facing wallet *slot*
-(1 or 2 in the multi-wallet feature) so each (type, slot) pair retains its
+(1 for the original wallet, 2 and up for additional wallets) so each (type, slot) pair retains its
 own balance + payments + QR across reboots and slot-switches. Switching
 the active slot in Settings or via the BOOT button → the new slot's data
 paints instantly from disk while a fresh fetch is in flight.
@@ -76,10 +76,11 @@ def _fingerprint(*parts):
 
 
 def slot_suffix(slot):
-    """Pref-key suffix for slot 1 ('' — keeps backward-compat with single-wallet
-    builds) and slot 2 ('_2'). Used both here and in displaywallet to map a
-    UI-facing slot number to the actual pref keys on disk."""
-    return "_2" if str(slot) == "2" else ""
+    """Preserve unsuffixed keys for the first wallet and _2 for legacy setups."""
+    number = str(slot)
+    if number.isdigit() and not number.startswith("0") and number != "1":
+        return "_" + number
+    return ""
 
 
 _LN_ADDRESS_NAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789-_.+"
@@ -150,7 +151,7 @@ def compute_slot_key(wallet_type, slot=1):
 
 def compute_fingerprints(wallet_type, prefs, slot=1):
     """Return (creds_fp, qr_fp) for the wallet of `wallet_type` configured
-    in `slot` (1 or 2), reading from `prefs` (a SharedPreferences instance).
+    in `slot`, reading from `prefs` (a SharedPreferences instance).
     Slot is encoded into the fingerprint inputs so two slots with identical
     LNBits URLs / NWC URLs (the "same wallet in both slots" edge case)
     still get distinct cache entries.
