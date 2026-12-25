@@ -327,7 +327,10 @@ class Dashboard:
         self.history.add_flag(lv.obj.FLAG.SCROLLABLE)
         self.history.set_scroll_dir(lv.DIR.VER)
         self.history.set_style_bg_color(lv.color_hex(accent), lv.PART.SCROLLBAR)
-        self._action(self.history, app.payments_label_clicked)
+        self.history.add_flag(lv.obj.FLAG.CLICKABLE)
+        self.history.add_event_cb(app._on_screen_contact, lv.EVENT.PRESSED, None)
+        app._bind_history(self.history)
+        add_focus_border(self.history)
 
     def _icon(self, parent, name, size, color):
         icon = lv.image(parent)
