@@ -37,6 +37,13 @@ class TestDesignChoice(unittest.TestCase):
             wait_for_render(iterations=10)
             self.assertEqual(picker.page, expected)
             self.assertEqual(picker.selected, "clock")
+        # Starting in the gutter is also valid. A swipe and an arrow can mix.
+        simulate_drag(160, 80, 80, 80)
+        wait_for_render(iterations=10)
+        self.assertEqual(picker.page, 1)
+        picker.previous.send_event(lv.EVENT.CLICKED, None)
+        wait_for_render(iterations=10)
+        self.assertEqual(picker.page, 0)
         # A vertical drag or an incomplete swipe must not select Meadow Ride.
         simulate_drag(80, 80, 82, 155)
         simulate_drag(80, 80, 100, 80)
