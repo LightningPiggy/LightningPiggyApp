@@ -8,6 +8,14 @@ Blockbook) wallet types. See https://www.LightningPiggy.com.
 
 App package: `com.lightningpiggy.displaywallet/`.
 
+## Multiple wallets
+
+Connect one Lightning wallet in **Settings → Wallet**. Once set up, **Settings → Add wallet** lets you add another Nostr Wallet Connect (NWC), LNBits or watch-only on-chain wallet. Give each a name. The last wallet you select opens on restart.
+
+Use **Settings → Switch to …** or press BOOT briefly to change wallets. The wallet menu is beside the name. Swipe across the balance card to move between wallets. Start away from the screen edges to leave OS gestures available.
+
+Only the selected Lightning wallet is monitored. Each wallet has its own cached history, receive QR, savings target and denomination. Combined Balance is available for the original pair of one Lightning wallet and one on-chain wallet. Use read-only credentials for a display device.
+
 ## Docs
 
 - [docs/troubleshooting.md](docs/troubleshooting.md) — setup problems and fixes (e.g. the LNbits Pay Link "Invalid URL for LNURL encoding" error on Umbrel).
