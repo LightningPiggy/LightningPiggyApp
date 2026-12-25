@@ -29,19 +29,36 @@ class TestDesignChoice(unittest.TestCase):
             page.startSettingActivity(next(row for row in page.settings if row.get("key") == key))
             wait_for_render(iterations=45)
         picker = view.screen_stack[-1][0]
-        choices = picker.setting["ui_options"]
-        self.assertEqual(choices[picker.active_radio_index][1], "clock")
-        index = choices.index(("Tennis", "tennis"))
-        tennis = picker.radio_container.get_child(index)
-        tennis.add_state(lv.STATE.CHECKED)
-        tennis.send_event(lv.EVENT.VALUE_CHANGED, None)
-        lv.screen_active().scroll_to_y(4000, False)
+        self.assertEqual(picker.selected, "clock")
+        self.assertTrue(len(picker.tiles) <= 6)
+        for _ in range(picker.pages):
+            for key, tile, label, name in picker.tiles:
+                if key == "tennis":
+                    tile.send_event(lv.EVENT.CLICKED, None)
+                    break
+            if picker.selected == "tennis":
+                break
+            picker.next_page.send_event(lv.EVENT.CLICKED, None)
+            wait_for_render(iterations=10)
+        self.assertEqual(picker.selected, "tennis")
         wait_for_render(iterations=45)
         self.assertEqual(app.prefs.get_string("wallet_style_2"), "clock")
-        picker.save_input()
+        picker.save.send_event(lv.EVENT.CLICKED, None)
         wait_for_render(iterations=45)
         self.assertEqual(app.prefs.get_string("wallet_style_2"), "tennis")
         self.assertEqual(app.prefs.get_string("wallet_style"), "classic")
+        page = view.screen_stack[-1][0]
+        row = next(r for r in page.settings if r.get("key") == "wallet_style_2")
+        self.assertEqual(row["value_label"].get_text(), "Tennis")
+        page.startSettingActivity(row)
+        wait_for_render(iterations=45)
+        picker = view.screen_stack[-1][0]
+        self.assertEqual(picker.selected, "tennis")
+        picker.previous.send_event(lv.EVENT.CLICKED, None)
+        picker.tiles[0][1].send_event(lv.EVENT.CLICKED, None)
+        back_screen()
+        wait_for_render(iterations=45)
+        self.assertEqual(app.prefs.get_string("wallet_style_2"), "tennis")
         for _ in range(2):
             back_screen()
             wait_for_render(iterations=45)

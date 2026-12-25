@@ -37,10 +37,10 @@ class TestWalletThemes(unittest.TestCase):
         lv.screen_load(self.original)
         self.wallet.main_screen.delete()
 
-    def test_sizes_and_return_to_original(self):
+    def test_sizes_and_default_design(self):
         app = self.wallet
         app.show_wallet_screen()
-        self.assertIsNone(app.dashboard)
+        self.assertEqual(app.dashboard.design, "classic")
         qr = app.receive_qr
         app.receive_qr_data = "DEMO"
         payments = UniqueSortedList()
@@ -50,7 +50,7 @@ class TestWalletThemes(unittest.TestCase):
         for size in ((320, 240), (240, 320), (800, 480), (1024, 600)):
             self.display.set_resolution(*size)
             DisplayMetrics.set_resolution(*size)
-            for name in ("classic", "clock", "mobile", "piggy-icon", "spaceship"):
+            for name in ("classic", "clock", "mobile", "piggy-icon", "spaceship", "skateboard", "electric-car"):
                 app.prefs.values["wallet_style"] = name
                 app.show_wallet_screen()
                 app.display_balance(24880)
@@ -67,9 +67,10 @@ class TestWalletThemes(unittest.TestCase):
                 self.assertTrue(qr.get_x() + qr.get_width() <= size[0])
                 self.assertTrue(view.history.get_y() + view.history.get_height() <= size[1])
                 self.assertEqual(view.number.get_text(), app.balance_label.get_text())
-        app.prefs.values["wallet_style"] = "original"
-        app.show_wallet_screen()
-        self.assertIsNone(app.dashboard)
+        for retired in ("original", "unknown", "xapo"):
+            app.prefs.values["wallet_style"] = retired
+            app.show_wallet_screen()
+            self.assertEqual(app.dashboard.design, "classic")
         self.assertTrue(app.receive_qr is qr)
 
     def test_target_uses_only_this_wallet(self):
@@ -90,11 +91,11 @@ class TestWalletThemes(unittest.TestCase):
 
     def test_picker_and_invalid_targets(self):
         designs = [key for label, key in options()]
-        self.assertEqual(designs[:4], ["original", "classic", "clock", "mobile"])
+        self.assertEqual(designs[:4], ["classic", "clock", "mobile", "skateboard"])
         self.assertEqual(len(designs), len(set(designs)))
         for provider in ("xapo", "lnbits", "coinos", "revolut", "primal", "alby"):
             self.assertFalse(provider in designs)
-        for key in designs[1:]:
+        for key in designs:
             for suffix in ("", "-compact"):
                 with open("apps/com.lightningpiggy.displaywallet/res/themes/" + key + suffix + ".png", "rb") as f:
                     self.assertEqual(f.read(4), b"\x89PNG")
