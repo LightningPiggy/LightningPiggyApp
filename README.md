@@ -15,6 +15,13 @@ follows MicroPythonOS. Select a language to override it for this app on both
 wallets. Save to refresh the settings and return to the wallet. The OS keeps
 its own language for shared controls such as the system input dialog.
 
+Available languages are English, Français, Español, Magyar and 简体中文.
+Use firmware with the corresponding MicroPythonOS font support for accents
+and Chinese characters. Simplified Chinese requires the preloaded
+`/data/fonts/zh-Hans.ttf` font (about 71 KB). If it is unavailable, the
+wallet hides the Chinese option and displays English for a saved Chinese
+preference until the font is restored.
+
 English is built in. Older firmware without a system language preference
 defaults to English. A missing catalogue or message also falls back to English.
 
