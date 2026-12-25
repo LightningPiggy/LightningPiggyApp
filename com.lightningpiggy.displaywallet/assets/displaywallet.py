@@ -2953,7 +2953,7 @@ class DisplayWallet(Activity):
             self.dashboard = None
         if not self.receive_qr_data:
             self.receive_qr.add_flag(lv.obj.FLAG.HIDDEN)
-        view = Dashboard(self, style, suffix)
+        view = Dashboard(self, style, suffix, _configured_slots(self.prefs))
         self.dashboard = view
         for widget in (self.receive_qr, self.lightning_bolt, self.chain_link):
             widget.move_to_index(self.welcome_container.get_index() - 1)
