@@ -1,3 +1,8 @@
+0.8.3
+=====
+- New payment animations in Settings -> Customise -> Payment Animation: Lightning strikes, Bubbles and Graffiti, next to Confetti and None. They take about two seconds. Lightning strikes is the new default; an animation you chose before is kept. With the "Biiiit... cooooin!" sound, the shouting head still shows when no animation was chosen or with Confetti; the three new animations show with every sound. Choosing one shows it once, without sound. Thanks to Ben Weeks for the animations (#96)
+- New payment sound "Thunder" in Settings -> Customise -> Payment Sound: 4.5 seconds of a lightning strike close by, which goes with the Lightning strikes animation. Random can pick it too. Credited in res/sounds/CREDITS.md
+
 0.8.2
 =====
 - Background Payments can keep the selected wallet connected and show a private payment notification, with three optional oinks on an idle I2S speaker. It is off by default. A payment received before the first NWC balance now triggers an alert without replacing the total with the payment amount. Sending requests a fresh balance so the same debit is not subtracted twice, and a payment that a balance check already brought in is no longer counted and celebrated a second time.
