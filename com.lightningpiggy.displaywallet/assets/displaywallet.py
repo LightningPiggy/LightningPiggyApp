@@ -436,6 +436,7 @@ PAYMENT_SOUND_OPTIONS = [
     ("Pig Squeal", "squeal"),
     ("Hungry Pig", "hungry"),
     ("Biiiit... cooooin!", "bitcoin"),
+    ("Thunder", "thunder"),
     ("Random", "random"),
 ]
 _PAYMENT_SOUND_FILES = {
@@ -443,6 +444,7 @@ _PAYMENT_SOUND_FILES = {
     "squeal": "pig_squeal.mp3",
     "hungry": "pig_hungry.mp3",
     "bitcoin": "bitcoin_shout.mp3",
+    "thunder": "thunder.mp3",
 }
 _SOUND_DIR = "apps/com.lightningpiggy.displaywallet/res/sounds/"
 

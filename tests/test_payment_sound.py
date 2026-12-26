@@ -32,6 +32,7 @@ class TestPickPaymentSound(unittest.TestCase):
         self.assertEqual(_pick_payment_sound("squeal", release="0.22.0"), _SOUND_DIR + "pig_squeal.mp3")
         self.assertEqual(_pick_payment_sound("hungry", release="0.22.0"), _SOUND_DIR + "pig_hungry.mp3")
         self.assertEqual(_pick_payment_sound("bitcoin", release="0.22.0"), _SOUND_DIR + "bitcoin_shout.mp3")
+        self.assertEqual(_pick_payment_sound("thunder", release="0.22.0"), _SOUND_DIR + "thunder.mp3")
 
     def test_random_uses_chooser_over_named_sounds(self):
         offered = []
@@ -39,13 +40,13 @@ class TestPickPaymentSound(unittest.TestCase):
             offered.extend(seq)
             return "squeal"
         self.assertEqual(_pick_payment_sound("random", chooser, release="0.22.0"), _SOUND_DIR + "pig_squeal.mp3")
-        self.assertEqual(sorted(offered), ["bitcoin", "hungry", "oink", "squeal"])
+        self.assertEqual(sorted(offered), ["bitcoin", "hungry", "oink", "squeal", "thunder"])
 
     def test_random_default_chooser_yields_a_real_sound(self):
         for _ in range(20):
             self.assertIn(_pick_payment_sound("random"),
                           (_SOUND_DIR + "pig_oink.mp3", _SOUND_DIR + "pig_squeal.mp3", _SOUND_DIR + "pig_hungry.mp3",
-                           _SOUND_DIR + "bitcoin_shout.mp3"))
+                           _SOUND_DIR + "bitcoin_shout.mp3", _SOUND_DIR + "thunder.mp3"))
 
     def test_labels(self):
         self.assertEqual(_payment_sound_label("oink"), "Pig Oink")
@@ -57,7 +58,7 @@ class TestPickPaymentSound(unittest.TestCase):
 
     def test_picker_options_cover_every_file_plus_off_and_random(self):
         values = [v for _, v in PAYMENT_SOUND_OPTIONS]
-        self.assertEqual(values, ["off", "oink", "squeal", "hungry", "bitcoin", "random"])
+        self.assertEqual(values, ["off", "oink", "squeal", "hungry", "bitcoin", "thunder", "random"])
 
 
 class TestMp3NeedsFirmware022(unittest.TestCase):
@@ -114,7 +115,7 @@ class TestMp3NeedsFirmware022(unittest.TestCase):
             offered.extend(seq)
             return seq[0]
         _pick_payment_sound("random", chooser, release="0.22.0")
-        self.assertEqual(sorted(offered), ["bitcoin", "hungry", "oink", "squeal"])
+        self.assertEqual(sorted(offered), ["bitcoin", "hungry", "oink", "squeal", "thunder"])
 
 
 def _sounds_dir():

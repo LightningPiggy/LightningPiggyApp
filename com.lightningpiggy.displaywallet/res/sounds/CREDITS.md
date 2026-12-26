@@ -43,3 +43,13 @@ The originals are on Wikimedia Commons and Freesound.
   high-pass (24 dB per octave) and a spectral noise gate trained on the
   wind-only pauses; cut to the 8.6 s shout (both halves and the pause
   between them); conditioned and encoded as above
+
+## thunder.mp3
+- Source: "Close lightning strike 2018 07 07", https://freesound.org/people/csengeri/sounds/434359/
+- Author: csengeri (recorded in Pécel, Hungary)
+- License: CC0 1.0 (public domain dedication), https://creativecommons.org/publicdomain/zero/1.0/
+- Changes: 4.4 s excerpt with the loudest clap, mixed to mono; 90 Hz
+  high-pass instead of 20 Hz, a treble lift of 4 dB from 1.5 kHz and
+  compression, so that it carries on a small speaker; 5 ms fade-in and
+  1.2 s fade-out; levelled and limited to -1 dB; lead-in, tail and
+  encoding as above
