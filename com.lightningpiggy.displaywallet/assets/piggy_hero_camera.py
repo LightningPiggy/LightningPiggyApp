@@ -107,8 +107,11 @@ class HeroCameraActivity(CameraActivity if CameraActivity is not None else objec
         """Show the photo where the preview was. MicroPythonOS empties a
         closing screen and then keeps it on show while the screen below
         slides in over it: without this, the preview would flash to an
-        empty screen."""
+        empty screen. From 0.25.0 on it leaves a picture of the whole screen
+        there itself, unless memory is too low for one."""
         try:
+            if self.main_screen.get_child_count():
+                return
             image = lv.image(self.main_screen)
         except lv.LvReferenceError:
             # The screen is already gone: nothing to show the photo on.
