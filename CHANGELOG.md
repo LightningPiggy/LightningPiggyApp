@@ -2,6 +2,7 @@
 =====
 - New payment animations in Settings -> Customise -> Payment Animation: Lightning strikes, Bubbles and Graffiti, next to Confetti and None. They take about two seconds. Lightning strikes is the new default; an animation you chose before is kept. With the "Biiiit... cooooin!" sound, the shouting head still shows when no animation was chosen or with Confetti; the three new animations show with every sound. Choosing one shows it once, without sound. Thanks to Ben Weeks for the animations (#96)
 - New payment sound "Thunder" in Settings -> Customise -> Payment Sound: 4.5 seconds of a lightning strike close by, which goes with the Lightning strikes animation. Random can pick it too. Credited in res/sounds/CREDITS.md
+- The screen stays on while the wallet or its full-screen QR code shows. An upcoming MicroPythonOS version dims the screen after 30 seconds without a touch and switches it off after a minute (MicroPythonOS#475); settings screens and other apps still do that
 
 0.8.2
 =====

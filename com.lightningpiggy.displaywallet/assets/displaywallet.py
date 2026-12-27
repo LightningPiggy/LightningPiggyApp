@@ -1776,6 +1776,8 @@ class HeroImageSettingsActivity(Activity):
 
 class DisplayWallet(Activity):
 
+    # MicroPythonOS with a PowerManager switches the screen off without this.
+    keep_screen_on = True
     wallet = None
     # Combined Balance: the wallet in the slot that isn't on screen, kept
     # running for its balance only. See _sync_other_wallet.
