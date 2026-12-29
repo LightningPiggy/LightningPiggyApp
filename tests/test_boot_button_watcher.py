@@ -31,8 +31,8 @@ class _FakePin:
     IN = 1
     PULL_UP = 2
 
-    def __init__(self, *args, **kwargs):
-        pass
+    def __init__(self, gpio, *args, **kwargs):
+        self.gpio = gpio
 
     def value(self):
         return 1  # released
@@ -42,6 +42,12 @@ class _FakeMachine:
     """Stand-in for the `machine` module — `from machine import Pin`
     resolves attributes off whatever object sits in sys.modules."""
     Pin = _FakePin
+
+
+class _FakeSys:
+    def __init__(self, machine):
+        self.implementation = self
+        self._machine = machine
 
 
 class _FakeTask:
@@ -82,6 +88,7 @@ class TestBootButtonWatcherLifecycle(unittest.TestCase):
 
     def setUp(self):
         self._orig_tm = displaywallet.TaskManager
+        self._orig_sys = displaywallet.sys
         self._had_machine = "machine" in sys.modules
         self._orig_machine = sys.modules.get("machine")
         self.tm = _RecordingTaskManager()
@@ -90,6 +97,7 @@ class TestBootButtonWatcherLifecycle(unittest.TestCase):
 
     def tearDown(self):
         displaywallet.TaskManager = self._orig_tm
+        displaywallet.sys = self._orig_sys
         if self._had_machine:
             sys.modules["machine"] = self._orig_machine
         else:
@@ -103,6 +111,17 @@ class TestBootButtonWatcherLifecycle(unittest.TestCase):
         self._start(w)
         self.assertEqual(self.tm.created, 1)
         self.assertTrue(w._boot_button_keep_running)
+
+    def test_watches_the_boot_pin_of_the_chip(self):
+        for machine, gpio in (
+            ("Generic ESP32P4 module with WIFI module of external ESP32C6 with ESP32P4", 35),
+            ("Generic ESP32S3 module with Octal-SPIRAM with ESP32S3", 0),
+            ("Generic ESP32 module with SPIRAM with ESP32", 0),
+        ):
+            displaywallet.sys = _FakeSys(machine)
+            w = _StubWallet()
+            self._start(w)
+            self.assertEqual(w._boot_button_pin.gpio, gpio)
 
     def test_idempotent_while_watcher_alive(self):
         # The fix calls _start_boot_button_watcher from onResume on every
