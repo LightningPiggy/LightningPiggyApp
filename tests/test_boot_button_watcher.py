@@ -165,5 +165,89 @@ class TestBootButtonWatcherLifecycle(unittest.TestCase):
             sys.modules["machine"] = _FakeMachine  # restore for tearDown
 
 
+class _ScriptedPin:
+    """Plays back one press: `levels` are the values the watcher reads. When
+    they run out the button is up and the watcher is told to stop."""
+
+    def __init__(self, wallet, levels, on_read=None):
+        self.wallet = wallet
+        self.levels = list(levels)
+        self.on_read = on_read
+
+    def value(self):
+        if self.on_read:
+            self.on_read(len(self.levels))
+        if self.levels:
+            return self.levels.pop(0)
+        self.wallet._boot_button_keep_running = False
+        return 1
+
+
+class _NoWaitTaskManager:
+    async def sleep(self, seconds):
+        pass
+
+
+class _PressedWallet:
+    _BOOT_DEBOUNCE_MS = 30
+    _BOOT_PRESS_COOLDOWN_MS = 400
+    appFullName = "com.lightningpiggy.displaywallet"
+
+    def __init__(self, long_press_ms):
+        self._BOOT_LONG_PRESS_MS = long_press_ms
+        self._boot_button_keep_running = True
+        self.presses = []
+
+    def _on_boot_button_short_press(self):
+        self.presses.append("short")
+
+    def _on_boot_button_long_press(self):
+        self.presses.append("long")
+
+
+@unittest.skipUnless(_HAVE_WATCHER, "BOOT-button watcher not installed")
+class TestBootButtonOnlyInFront(unittest.TestCase):
+    """A press belongs to the app the user is looking at."""
+
+    PRESS = (0, 0, 0, 0, 1, 1)
+    LP = "com.lightningpiggy.displaywallet"
+    OTHER = "com.micropythonos.settings.wifi"
+
+    def setUp(self):
+        self._orig_tm = displaywallet.TaskManager
+        self._orig_front = displaywallet.get_foreground_app
+        displaywallet.TaskManager = _NoWaitTaskManager()
+        displaywallet.get_foreground_app = lambda: self.front
+
+    def tearDown(self):
+        displaywallet.TaskManager = self._orig_tm
+        displaywallet.get_foreground_app = self._orig_front
+
+    def _press(self, front, long_press=False, on_read=None):
+        self.front = front
+        w = _PressedWallet(0 if long_press else 60000)
+        w._boot_button_pin = _ScriptedPin(w, self.PRESS, on_read)
+        coro = displaywallet.DisplayWallet._boot_button_watcher_task(w)
+        try:
+            coro.send(None)
+        except StopIteration:
+            pass
+        return w.presses
+
+    def test_press_in_the_app_counts(self):
+        self.assertEqual(self._press(self.LP), ["short"])
+        self.assertEqual(self._press(self.LP, long_press=True), ["long"])
+
+    def test_press_in_another_app_is_ignored(self):
+        self.assertEqual(self._press(self.OTHER), [])
+        self.assertEqual(self._press(self.OTHER, long_press=True), [])
+
+    def test_press_that_closes_the_other_app_is_ignored(self):
+        def close_other_app(levels_left):
+            if levels_left == 3:
+                self.front = self.LP
+        self.assertEqual(self._press(self.OTHER, on_read=close_other_app), [])
+
+
 if __name__ == "__main__":
     unittest.main()
