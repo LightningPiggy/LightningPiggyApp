@@ -1,8 +1,9 @@
+import sys
 import time
 
 import lvgl as lv
 
-from mpos import Activity, add_focus_border, AppearanceManager, Intent, ConnectivityManager, MposKeyboard, NumberFormat, DisplayMetrics, SharedPreferences, SettingsActivity, TaskManager, WidgetAnimator, FontManager
+from mpos import Activity, add_focus_border, AppearanceManager, Intent, ConnectivityManager, MposKeyboard, NumberFormat, DisplayMetrics, SharedPreferences, SettingsActivity, TaskManager, WidgetAnimator, FontManager, get_foreground_app
 
 from confetti import Confetti
 from piggy_head_zoom import HeadZoom
@@ -2630,6 +2631,8 @@ class DisplayWallet(Activity):
 
     # ---- ESP32 BOOT button (GPIO0) handling ----------------------------------
 
+    _BOOT_GPIO = 0
+    _BOOT_GPIO_ESP32P4 = 35
     _BOOT_LONG_PRESS_MS = 800
     _BOOT_DEBOUNCE_MS = 30
     # Minimum gap between two accepted presses. Guards against a single
@@ -2676,16 +2679,18 @@ class DisplayWallet(Activity):
             # old loop to exit, then fall through to start a fresh one.
             self._boot_button_keep_running = False
 
+        is_esp32p4 = "P4" in sys.implementation._machine.upper()
+        gpio = DisplayWallet._BOOT_GPIO_ESP32P4 if is_esp32p4 else DisplayWallet._BOOT_GPIO
         try:
-            self._boot_button_pin = Pin(0, Pin.IN, Pin.PULL_UP)
+            self._boot_button_pin = Pin(gpio, Pin.IN, Pin.PULL_UP)
         except Exception as e:
-            print("BOOT button: could not init GPIO0: {}".format(e))
+            print("BOOT button: could not init GPIO{}: {}".format(gpio, e))
             self._boot_button_keep_running = False
             return
         self._boot_button_keep_running = True
         self._boot_button_alive_ms = time.ticks_ms()
         self._boot_button_task = TaskManager.create_task(self._boot_button_watcher_task())
-        print("BOOT button: watcher started")
+        print("BOOT button: watcher started on GPIO{}".format(gpio))
 
     async def _boot_button_watcher_task(self):
         """Polling watcher with short/long press detection. Runs until onDestroy.
@@ -2713,6 +2718,7 @@ class DisplayWallet(Activity):
                     if pin.value() != 0:
                         # bounce — released too fast
                         continue
+                    in_front = get_foreground_app() == self.appFullName
                     t0 = time.ticks_ms()
                     # Wait for a DEBOUNCED release: the button only counts as
                     # up once the pin reads HIGH and stays HIGH for one debounce
@@ -2732,7 +2738,9 @@ class DisplayWallet(Activity):
                     # residual double-detection can't flip-flop the wallet.
                     now = time.ticks_ms()
                     last = getattr(self, "_boot_last_press_ms", None)
-                    if last is not None and time.ticks_diff(now, last) < self._BOOT_PRESS_COOLDOWN_MS:
+                    if not in_front:
+                        print("BOOT: another app is in front, ignoring")
+                    elif last is not None and time.ticks_diff(now, last) < self._BOOT_PRESS_COOLDOWN_MS:
                         print("BOOT: press within {}ms cooldown, ignoring".format(self._BOOT_PRESS_COOLDOWN_MS))
                     else:
                         self._boot_last_press_ms = now

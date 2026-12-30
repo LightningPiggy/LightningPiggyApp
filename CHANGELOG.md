@@ -2,6 +2,8 @@
 =====
 - New payment animations in Settings -> Customise -> Payment Animation: Lightning strikes, Bubbles and Graffiti, next to Confetti and None. They take about two seconds. Lightning strikes is the new default; an animation you chose before is kept. With the "Biiiit... cooooin!" sound, the shouting head still shows when no animation was chosen or with Confetti; the three new animations show with every sound. Choosing one shows it once, without sound. Thanks to Ben Weeks for the animations (#96)
 - New payment sound "Thunder" in Settings -> Customise -> Payment Sound: 4.5 seconds of a lightning strike close by, which goes with the Lightning strikes animation. Random can pick it too. Credited in res/sounds/CREDITS.md
+- ESP32-P4 boards, such as the 800x480 ESP32-P4 4.3 inch board: the BOOT button now works like on the other boards. A short press switches between the Lightning and on-chain wallets, a long press opens Settings. The app was listening on GPIO0, but on the ESP32-P4 the button is on GPIO35
+- The BOOT button no longer switches the wallet or opens Lightning Piggy's Settings while another app is open on top, for example the Wi-Fi settings opened from the top menu
 - The screen stays on while the wallet or its full-screen QR code shows. An upcoming MicroPythonOS version dims the screen after 30 seconds without a touch and switches it off after a minute (MicroPythonOS#475); settings screens and other apps still do that
 
 0.8.2
