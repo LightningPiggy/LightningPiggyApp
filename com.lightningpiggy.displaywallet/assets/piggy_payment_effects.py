@@ -27,7 +27,8 @@ def _point_format():
 
 class PaymentEffects:
     timer = None
-    duration = 2200
+    duration = 5000
+    _timeline_ms = 2200
 
     def __init__(self):
         self.items = []
@@ -117,6 +118,8 @@ class PaymentEffects:
         if ms >= self.duration:
             self.stop()
             return
+        # Scale the whole sequence so the last strike fades near the end.
+        ms = ms * self._timeline_ms // self.duration
         for obj, x, y, delay, color in self.items:
             age = ms-delay
             if age < 0:
@@ -126,11 +129,11 @@ class PaymentEffects:
             if self.mode == "bubbles":
                 phase = (age//10 + delay) % 80
                 obj.set_pos(x + (abs(phase-40)-20)*y//80,
-                            self.h - (self.h+y)*age//(self.duration-delay))
+                            self.h - (self.h+y)*age//(self._timeline_ms-delay))
                 obj.set_style_bg_opa(min(62, age//3), 0)
             elif self.mode == "graffiti":
                 obj.set_y(y + max(0, 240-age)**2//1200 - age//24)
-                obj.set_style_line_opa(min(255, age*3, (self.duration-ms)//2), 0)
+                obj.set_style_line_opa(min(255, age*3, (self._timeline_ms-ms)//2), 0)
             else:
                 # A steady coloured outline and a narrow core. No screen flash.
                 if color != _CORE:

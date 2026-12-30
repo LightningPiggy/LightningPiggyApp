@@ -6,6 +6,7 @@ Usage:
     MPOS_HOME=/path/to/MicroPythonOS bash tests/unittest.sh tests/test_payment_effects_graphical.py
 """
 import gc
+import time
 import unittest
 
 import lvgl as lv
@@ -65,10 +66,28 @@ class TestEffects(unittest.TestCase):
         finally:
             effect.stop()
 
+    def test_visible_at_four_seconds(self):
+        effect = PaymentEffects()
+        try:
+            for mode in ("lightning", "bubbles", "graffiti"):
+                effect.start(mode)
+                effect.draw(4000)
+                lv.layer_top().update_layout()
+                visible = [obj for obj, *_ in effect.items if not obj.has_flag(lv.obj.FLAG.HIDDEN)]
+                if mode == "bubbles":
+                    self.assertTrue(any(0 <= obj.get_y() < effect.h for obj in visible))
+                else:
+                    self.assertTrue(any(obj.get_style_line_opa(0) > 0 for obj in visible))
+                effect.draw(5000)
+                self.assertIsNone(effect.timer)
+        finally:
+            effect.stop()
+
     def test_timer_finishes_on_its_own(self):
         effect = PaymentEffects()
         effect.start("bubbles")
-        wait_for_render(iterations=300)
+        effect.started = time.ticks_add(effect.started, 100 - effect.duration)
+        wait_for_render(iterations=50)
         self.assertIsNone(effect.timer)
         self.assertEqual(len(effect.items), 0)
 
