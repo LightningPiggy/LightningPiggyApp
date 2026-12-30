@@ -14,6 +14,7 @@ import unittest
 
 for _m in ("displaywallet", "fullscreen_qr"):
     sys.modules.pop(_m, None)
+import displaywallet
 from displaywallet import DisplayWallet, MainSettingsActivity
 from fullscreen_qr import FullscreenQR
 
@@ -24,6 +25,12 @@ from mpos.ui import view
 from mpos.ui.testing import wait_for_render
 
 APP = "com.lightningpiggy.displaywallet"
+PREFS_NAME = APP + ".test_keep_screen_on"
+
+
+def _test_prefs(appname, *args, **kwargs):
+    """Settings of this test's own: the app's real ones may hold a wallet."""
+    return SharedPreferences(PREFS_NAME if appname == APP else appname, *args, **kwargs)
 
 
 class _OtherApp(Activity):
@@ -34,9 +41,8 @@ class _OtherApp(Activity):
 class TestKeepScreenOn(unittest.TestCase):
 
     def setUp(self):
-        editor = SharedPreferences(APP).edit()
-        editor.remove_all()
-        editor.commit()
+        self._orig_prefs = displaywallet.SharedPreferences
+        displaywallet.SharedPreferences = _test_prefs
         self.depth = len(view.screen_stack)
 
     def tearDown(self):
@@ -44,6 +50,10 @@ class TestKeepScreenOn(unittest.TestCase):
             view.remove_and_stop_current_activity()
         lv.screen_load(lv.obj())
         wait_for_render(iterations=20)
+        displaywallet.SharedPreferences = self._orig_prefs
+        editor = SharedPreferences(PREFS_NAME).edit()
+        editor.remove_all()
+        editor.commit()
 
     def _open(self, activity, extras=None):
         activity.appFullName = APP
