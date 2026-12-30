@@ -25,6 +25,7 @@ import piggy_hero_import as hi
 from displaywallet import CUSTOM_HERO_VALUE, HeroImageSettingsActivity
 
 from mpos import CameraManager, Intent, SharedPreferences
+from mpos.ui import view
 from mpos.ui.testing import verify_text_on_any_layer, wait_for_render
 
 PREFS_NAME = "com.lightningpiggy.displaywallet.test_hero_camera"
@@ -417,8 +418,11 @@ class TestHeroCameraActivity(_Base):
         self.results = []
         self.activity = None
         self.cam_prefs = None
+        self._orig_system_picture = getattr(view, "_snapshot_for_slide", None)
 
     def tearDown(self):
+        if self._orig_system_picture:
+            view._snapshot_for_slide = self._orig_system_picture
         if self.activity and self.results == []:
             try:
                 from mpos.ui import back_screen
@@ -458,6 +462,11 @@ class TestHeroCameraActivity(_Base):
         wait_for_render(iterations=50)  # slides in; a few frames captured
         self.cam_prefs = self.activity.prefs
         return self.activity
+
+    def _without_the_system_picture(self):
+        """As before MicroPythonOS 0.25.0, or when memory is too low for it."""
+        if self._orig_system_picture:
+            view._snapshot_for_slide = lambda screen: None
 
     def test_available_follows_the_cameras(self):
         self.assertFalse(hc.available())
@@ -536,6 +545,17 @@ class TestHeroCameraActivity(_Base):
         path = self._import(photo)
         self.assertTrue(hi.load_hero_image(path) is not None)
 
+    def test_one_picture_on_the_closing_screen(self):
+        # MicroPythonOS 0.25.0 and later show a picture of the whole closing
+        # screen themselves: the photo must not be laid over it.
+        self._add_camera()
+        act = self._open()
+        act.snap_button_click(None)
+        self.assertEqual(act.main_screen.get_child_count(), 1)
+        self.assertEqual(len(hc._frozen), 0 if hasattr(view, "_snapshot_for_slide") else 1)
+        wait_for_render(iterations=80)
+        self.assertEqual(hc._frozen, [])
+
     def test_photo_stays_on_the_closing_screen(self):
         # MicroPythonOS empties the camera screen as it closes and shows it
         # while the picker slides in over it: the photo stays in the
@@ -545,6 +565,7 @@ class TestHeroCameraActivity(_Base):
         preview = act.image
         where = (preview.get_x(), preview.get_y(), preview.get_width(), preview.get_height(),
                  preview.get_scale(), preview.get_rotation())
+        self._without_the_system_picture()
         act.snap_button_click(None)
         self.assertEqual(act.main_screen.get_child_count(), 1)
         frozen = act.main_screen.get_child(0)
