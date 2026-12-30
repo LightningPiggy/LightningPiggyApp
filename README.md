@@ -30,4 +30,4 @@ Only the selected Lightning wallet is monitored. Each wallet has its own cached 
 
 ## Payment effects
 
-Open **Settings → Customise → Payment Animation**. Choose Lightning strikes (default), Bubbles, Graffiti or Off. Saving a choice shows a silent preview. The display celebrates a new incoming payment without opening a dialog. Sound remains a separate choice. Existing Off and legacy Confetti preferences are respected.
+Open **Settings → Customise → Payment Animation**. Choose Lightning strikes (default), Bubbles, Graffiti, Confetti or None. Saving a choice shows a silent preview. The display celebrates a new incoming payment without opening a dialog. Sound remains a separate choice. Existing Off and legacy Confetti preferences are respected.

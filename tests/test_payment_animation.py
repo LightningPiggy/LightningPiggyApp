@@ -26,7 +26,7 @@ class TestPaymentAnimation(unittest.TestCase):
         self.assertTrue(_payment_animation_enabled(None))
 
     def test_options(self):
-        self.assertEqual([v for _, v in PAYMENT_ANIMATION_OPTIONS], ["lightning", "bubbles", "graffiti", "none"])
+        self.assertEqual([v for _, v in PAYMENT_ANIMATION_OPTIONS], ["none", "lightning", "bubbles", "graffiti", "confetti"])
 
 if __name__ == "__main__":
     unittest.main()

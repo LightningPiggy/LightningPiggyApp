@@ -16,6 +16,15 @@ _PINK = (0xff3f98, 0x22c1e4, 0xffdc58, 0xa77bff, 0x5b8def)
 _PURPLE, _GREEN, _CORE = 0x9b40ff, 0x4caf50, 0xeaf2ff
 
 
+def _point_format():
+    """struct format of one LVGL line point. The ESP32 firmware stores the
+    coordinates as floats, the desktop build as 32-bit ints. The wrong one
+    gives a line of size 0, without any error."""
+    point = lv.point_precise_t()
+    point.x = 1
+    return "ff" if isinstance(point.x, float) else "ii"
+
+
 class PaymentEffects:
     timer = None
     duration = 2200
@@ -35,10 +44,11 @@ class PaymentEffects:
 
     def _line(self, points, width, height, reverse, x, y, color, weight, delay):
         # LVGL borrows the point array. Retain the buffer until after delete().
+        fmt = _point_format()
         data = bytearray(len(points) * 8)
         self.buffers.append(data)
         for i, (px, py) in enumerate(points):
-            struct.pack_into("ii", data, i*8, (100-px if reverse else px)*width//100, py*height//100)
+            struct.pack_into(fmt, data, i*8, (100-px if reverse else px)*width//100, py*height//100)
         line = lv.line(lv.layer_top())
         self.items.append((line, x, y, delay, color))
         line.remove_flag(lv.obj.FLAG.CLICKABLE | lv.obj.FLAG.SCROLLABLE)

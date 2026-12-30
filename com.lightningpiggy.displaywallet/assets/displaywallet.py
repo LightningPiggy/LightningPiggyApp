@@ -5,7 +5,7 @@ import lvgl as lv
 from mpos import Activity, add_focus_border, AppearanceManager, Intent, ConnectivityManager, MposKeyboard, NumberFormat, DisplayMetrics, SharedPreferences, SettingsActivity, TaskManager, WidgetAnimator, FontManager
 
 from confetti import Confetti
-from payment_effects import PaymentEffects
+from piggy_payment_effects import PaymentEffects
 from piggy_head_zoom import HeadZoom
 from fullscreen_qr import FullscreenQR
 from payment import Payment, format_sats_as
@@ -413,10 +413,11 @@ def _custom_hero_zoom(box_w, image_w):
 # see res/sounds/CREDITS.md for their licenses.
 # Retain the legacy confetti preference for existing installs.
 PAYMENT_ANIMATION_OPTIONS = [
+    ("None", "none"),
     ("Lightning strikes", "lightning"),
     ("Bubbles", "bubbles"),
     ("Graffiti", "graffiti"),
-    ("Off", "none"),
+    ("Confetti", "confetti"),
 ]
 
 
