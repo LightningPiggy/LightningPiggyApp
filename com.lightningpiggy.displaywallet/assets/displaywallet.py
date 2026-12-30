@@ -2466,6 +2466,8 @@ class DisplayWallet(Activity):
 
     def network_changed(self, online):
         print("displaywallet.py network_changed, now:", "ONLINE" if online else "OFFLINE")
+        if self.dashboard:
+            self.dashboard.set_online(online)
         if online:
             self.went_online()
         else:
@@ -2945,6 +2947,7 @@ class DisplayWallet(Activity):
             self.receive_qr.add_flag(lv.obj.FLAG.HIDDEN)
         view = Dashboard(self, style, suffix, _configured_slots(self.prefs))
         self.dashboard = view
+        view.set_online(ConnectivityManager.get().is_online())
         for widget in (self.receive_qr, self.lightning_bolt, self.chain_link):
             widget.move_to_index(self.welcome_container.get_index() - 1)
         self.receive_qr.set_size(view.qr_size)

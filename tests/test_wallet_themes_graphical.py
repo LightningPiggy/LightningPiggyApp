@@ -3,7 +3,7 @@
 import unittest
 import lvgl as lv
 from displaywallet import DisplayWallet, _activity_text
-from mpos import DisplayMetrics
+from mpos import ConnectivityManager, DisplayMetrics
 from payment import Payment
 from unique_sorted_list import UniqueSortedList
 from wallet_themes import options, target_sats, _wallet_names, _wallet_swipe
@@ -76,6 +76,18 @@ class TestWalletThemes(unittest.TestCase):
             self.assertEqual(app.dashboard.design, "classic")
         self.assertTrue(app.receive_qr is qr)
 
+    def test_wifi_status(self):
+        app = self.wallet
+        app.went_online = app.went_offline = lambda: None
+        app.show_wallet_screen()
+        icon = app.dashboard.wifi
+        self.assertEqual(icon.get_text(), lv.SYMBOL.WIFI)
+        self.assertFalse(icon.has_flag(lv.obj.FLAG.CLICKABLE))
+        self.assertEqual(icon.has_flag(lv.obj.FLAG.HIDDEN), not ConnectivityManager.get().is_online())
+        for online in (False, True, False):
+            app.network_changed(online)
+            self.assertEqual(icon.has_flag(lv.obj.FLAG.HIDDEN), not online)
+
     def test_target_uses_only_this_wallet(self):
         app = self.wallet
         app.prefs.values["wallet_style"] = "classic"
@@ -132,6 +144,8 @@ class TestWalletThemes(unittest.TestCase):
         called = []
         app._select_wallet = lambda slot: called.append(slot)
         app.balance_label_clicked_cb = lambda e: called.append("tap")
+        view.root.update_layout()
+        self.assertTrue(view.picker.get_x() + view.picker.get_width() < view.wifi.get_x())
         view.picker.set_selected(1)
         view.picker.send_event(lv.EVENT.VALUE_CHANGED, None)
         self.assertEqual(called, [2])
