@@ -3,6 +3,7 @@ import lvgl as lv
 from mpos import Activity, DisplayMetrics, AppearanceManager
 
 class FullscreenQR(Activity):
+    keep_screen_on = True  # so there is time to scan it
     # No __init__() so super.__init__() will be called automatically
 
     def onCreate(self):

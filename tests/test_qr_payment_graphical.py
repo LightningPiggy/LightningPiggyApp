@@ -17,6 +17,7 @@ for _m in ("displaywallet", "piggy_notifications", "nostr_service", "nwc_wallet"
     sys.modules.pop(_m, None)
 import displaywallet
 import piggy_notifications as alerts
+import wallet_cache
 from displaywallet import DisplayWallet
 from wallet import Wallet
 
@@ -26,6 +27,12 @@ from mpos.ui import view
 from mpos.ui.testing import wait_for_render
 
 APP = "com.lightningpiggy.displaywallet"
+PREFS_NAME = APP + ".test_qr_payment"
+
+
+def _test_prefs(appname, *args, **kwargs):
+    """Settings of this test's own: the app's real ones may hold a wallet."""
+    return SharedPreferences(PREFS_NAME if appname == APP else appname, *args, **kwargs)
 
 
 class _Wallet(Wallet):
@@ -83,7 +90,10 @@ class TestPaymentWithTheQrOpen(unittest.TestCase):
 
     def setUp(self):
         self.originals = (displaywallet.NWCWallet, displaywallet.ConnectivityManager,
-                          alerts.NotificationManager, DisplayWallet._celebrate_payment)
+                          alerts.NotificationManager, DisplayWallet._celebrate_payment,
+                          displaywallet.SharedPreferences, wallet_cache._cache)
+        displaywallet.SharedPreferences = _test_prefs
+        wallet_cache._cache = SharedPreferences(PREFS_NAME, filename="cache.json")
         displaywallet.NWCWallet = _Wallet
         displaywallet.ConnectivityManager = _Connectivity
         alerts.NotificationManager = self.drawer = _Drawer()
@@ -97,12 +107,17 @@ class TestPaymentWithTheQrOpen(unittest.TestCase):
             view.remove_and_stop_current_activity()
         alerts.stop()
         (displaywallet.NWCWallet, displaywallet.ConnectivityManager,
-         alerts.NotificationManager, DisplayWallet._celebrate_payment) = self.originals
+         alerts.NotificationManager, DisplayWallet._celebrate_payment,
+         displaywallet.SharedPreferences, wallet_cache._cache) = self.originals
         lv.screen_load(lv.obj())
         wait_for_render(iterations=20)
+        for filename in ("config.json", "cache.json"):
+            editor = SharedPreferences(PREFS_NAME, filename=filename).edit()
+            editor.remove_all()
+            editor.commit()
 
     def _open(self, setting):
-        editor = SharedPreferences(APP).edit()
+        editor = SharedPreferences(PREFS_NAME).edit()
         for key, value in (("wallet_type", "nwc"), ("nwc_url", "nostr+walletconnect://test"),
                            ("nwc_static_receive_code", "oink@example.com"),
                            ("background_payments", setting)):
