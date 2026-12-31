@@ -88,6 +88,27 @@ class TestWalletThemes(unittest.TestCase):
             app.network_changed(online)
             self.assertEqual(icon.has_flag(lv.obj.FLAG.HIDDEN), not online)
 
+    def test_wifi_recovers_when_link_changes_between_samples(self):
+        class Radio:
+            def isconnected(self):
+                return self.up
+
+        cm = ConnectivityManager.get()
+        radio = Radio()
+        previous = cm.can_check_network, cm.wlan
+        try:
+            cm.can_check_network, cm.wlan = True, radio
+            for online in (False, True):
+                radio.up = not online
+                self.wallet.show_wallet_screen()
+                icon = self.wallet.dashboard.wifi
+                self.assertEqual(icon.has_flag(lv.obj.FLAG.HIDDEN), online)
+                radio.up = online
+                self.wallet._stale_timer_tick(None)
+                self.assertEqual(icon.has_flag(lv.obj.FLAG.HIDDEN), not online)
+        finally:
+            cm.can_check_network, cm.wlan = previous
+
     def test_target_uses_only_this_wallet(self):
         app = self.wallet
         app.prefs.values["wallet_style"] = "classic"

@@ -2676,6 +2676,9 @@ class DisplayWallet(Activity):
         history.scroll_to_y(0, True)
 
     def _stale_timer_tick(self, timer):
+        # A link change during a dashboard rebuild can fall between OS samples.
+        if self.dashboard:
+            self.dashboard.set_online(ConnectivityManager.get().is_online())
         self._refresh_stale_indicator()
         self._maybe_auto_scroll_payments_to_top()
 
