@@ -55,6 +55,31 @@ class TestConfettiPictures(unittest.TestCase):
             img.delete()
         wait_for_render(iterations=5)
 
+    def test_failed_construction_removes_only_its_own_images(self):
+        import confetti
+
+        class LimitedImages:
+            def __getattr__(self, name):
+                return getattr(lv, name)
+
+            def image(self, parent):
+                if parent.get_child_count() >= before + 4:
+                    raise MemoryError()
+                return lv.image(parent)
+
+        top = lv.layer_top()
+        before = top.get_child_count()
+        confetti.lv = LimitedImages()
+        try:
+            for _ in range(2):
+                with self.assertRaises(MemoryError):
+                    Confetti(lv.screen_active(), ICON_PATH, ASSET_PATH + "confetti/")
+                self.assertEqual(top.get_child_count(), before)
+        finally:
+            confetti.lv = lv
+            while top.get_child_count() > before:
+                top.get_child(-1).delete()
+
     def _end_burst(self):
         # What the end of a burst leaves: no longer spawning, every piece
         # gone, and the frame timer deleted by its own last frame.
