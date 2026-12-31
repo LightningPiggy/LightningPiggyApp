@@ -3104,20 +3104,6 @@ class DisplayWallet(Activity):
     def _payment_animation_enabled(self):
         return _payment_animation_enabled(self.prefs.get_string("payment_animation", "lightning"))
 
-    def _start_confetti(self, sound):
-        """Start the animation for `sound`, the payment sound that plays
-        ("random" already resolved): the Biiiit... cooooin! sound gets a
-        zoom into its head's mouth, every other sound the usual confetti.
-        A zoom that can't start (too little memory) falls back to confetti.
-        Returns True for a zoom."""
-        zoom = _PAYMENT_SOUND_ZOOM.get(sound)
-        if zoom and self._start_head_zoom(zoom):
-            return True
-        if not self.confetti:
-            self.confetti = Confetti(self.main_screen, self.ICON_PATH, self.CONFETTI_ASSET_PATH, self.confetti_duration)
-        self.confetti.start()
-        return False
-
     def _start_head_zoom(self, zoom):
         """Start (or restart) the head zoom; False if it didn't start."""
         try:
@@ -3145,25 +3131,33 @@ class DisplayWallet(Activity):
             self.confetti._clear_confetti()
 
     def _show_effect(self, choice, sound):
-        # Keep a saved legacy animation and its sound-specific zoom working.
-        if choice == "confetti":
-            if self.effects:
-                self.effects.stop()
-            return self._start_confetti(sound)
-        self._stop_effects()
+        if self.effects:
+            self.effects.stop()
+        if not choice or choice == "confetti":
+            zoom = _PAYMENT_SOUND_ZOOM.get(sound)
+            if zoom and self._start_head_zoom(zoom):
+                return True
         if self.head_zoom:
             self.head_zoom.stop()
+        if choice == "confetti":
+            if not self.confetti:
+                self.confetti = Confetti(self.main_screen, self.ICON_PATH, self.CONFETTI_ASSET_PATH, self.confetti_duration)
+            self.confetti.start()
+            return False
+        if self.confetti:
+            self.confetti.stop()
+            self.confetti._clear_confetti()
         if _payment_animation_enabled(choice):
             if self.effects is None:
                 self.effects = PaymentEffects()
-            self.effects.start(choice)
+            self.effects.start(choice or "lightning")
         return False
 
     def _celebrate_payment(self):
         sound = _resolve_payment_sound(self.prefs.get_string("payment_sound", "off"))
         zoom = False
         try:
-            zoom = self._show_effect(self.prefs.get_string("payment_animation", "lightning"), sound)
+            zoom = self._show_effect(self.prefs.get_string("payment_animation", ""), sound)
         except Exception as e:
             print("Payment animation unavailable", type(e))
         player = self._play_payment_sound(sound)

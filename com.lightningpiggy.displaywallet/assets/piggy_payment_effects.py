@@ -66,7 +66,7 @@ class PaymentEffects:
         self.h = h
         unit = max(1, h//220)
         compact = min(w,h) <= 320
-        self.purple = lv.color_hex(_PURPLE)
+        self._last_ms = -1
         self.green = lv.color_hex(_GREEN)
         try:
             if mode == "bubbles":
@@ -120,12 +120,15 @@ class PaymentEffects:
             return
         # Scale the whole sequence so the last strike fades near the end.
         ms = ms * self._timeline_ms // self.duration
+        lightning = self.mode not in ("graffiti", "bubbles")
         for obj, x, y, delay, color in self.items:
             age = ms-delay
-            if age < 0:
-                obj.add_flag(lv.obj.FLAG.HIDDEN)
+            if age < 0 or (lightning and age >= 1140):
+                if not obj.has_flag(lv.obj.FLAG.HIDDEN):
+                    obj.add_flag(lv.obj.FLAG.HIDDEN)
                 continue
-            obj.remove_flag(lv.obj.FLAG.HIDDEN)
+            if obj.has_flag(lv.obj.FLAG.HIDDEN):
+                obj.remove_flag(lv.obj.FLAG.HIDDEN)
             if self.mode == "bubbles":
                 phase = (age//10 + delay) % 80
                 obj.set_pos(x + (abs(phase-40)-20)*y//80,
@@ -136,7 +139,10 @@ class PaymentEffects:
                 obj.set_style_line_opa(min(255, age*3, (self._timeline_ms-ms)//2), 0)
             else:
                 # A steady coloured outline and a narrow core. No screen flash.
-                if color != _CORE:
-                    obj.set_style_line_color(self.purple if age < 320 else self.green, 0)
+                if color != _CORE and self._last_ms < delay + 320 <= ms:
+                    obj.set_style_line_color(self.green, 0)
                 peak = 190 if color != _CORE else 255
-                obj.set_style_line_opa(max(0, min(peak, age*2, (1140-age)//3)), 0)
+                opacity = min(peak, age*2, (1140-age)//3)
+                if obj.get_style_line_opa(0) != opacity:
+                    obj.set_style_line_opa(opacity, 0)
+        self._last_ms = ms

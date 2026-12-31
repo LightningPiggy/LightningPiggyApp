@@ -37,7 +37,7 @@ class Confetti:
         self.is_running = False
         self.last_time = time.ticks_ms()
         self.confetti_pieces = []
-        self.confetti_images = []
+        self.confetti_images = [None] * self.max_confetti
         self.used_img_indices = set()
         self.update_timer = None  # Reference to LVGL timer for frame updates
         self.stop_timer = None    # One-shot LVGL timer that ends spawning
@@ -65,20 +65,22 @@ class Confetti:
         except OSError:
             pass
 
-        # One icon image
-        img = lv.image(lv.layer_top())
-        img.set_src(f"{self.icon_path}icon_64x64.png")
-        img.add_flag(lv.obj.FLAG.HIDDEN)
-        self.confetti_images.append(img)
+        try:
+            for index in range(self.max_confetti):
+                img = lv.image(lv.layer_top())
+                self.confetti_images[index] = img
+                if index == 0:
+                    src = f"{self.icon_path}icon_64x64.png"
+                else:
+                    src = f"{self.asset_path}{random.choice(asset_files)}" if asset_files else self.asset_path
+                img.set_src(src)
+                img.add_flag(lv.obj.FLAG.HIDDEN)
+        except Exception:
+            for img in self.confetti_images:
+                if img is not None:
+                    img.delete()
+            raise
 
-        # Rest are random images from asset_path
-        for _ in range(self.max_confetti - 1):
-            img = lv.image(lv.layer_top())
-            src = f"{self.asset_path}{random.choice(asset_files)}" if asset_files else self.asset_path
-            img.set_src(src)
-            img.add_flag(lv.obj.FLAG.HIDDEN)
-            self.confetti_images.append(img)
-    
     def start(self):
         """Start the confetti animation."""
         if self.is_running:

@@ -164,6 +164,26 @@ class TestResolvePaymentSound(unittest.TestCase):
 
 
 class TestCelebratePayment(unittest.TestCase):
+    def test_bitcoin_zoom_only_when_no_effect_was_chosen(self):
+        dw = _Wallet("bitcoin", None)
+        dw.effects = _Effects()
+        dw._celebrate_payment()
+        self.assertEqual(dw.head_zoom.followed, ["player of bitcoin"])
+        self.assertIsNone(dw.effects.mode)
+        for choice in ("lightning", "bubbles", "graffiti"):
+            dw = _Wallet("bitcoin", choice)
+            dw.effects = _Effects()
+            dw._celebrate_payment()
+            self.assertEqual(dw.effects.mode, choice)
+            self.assertEqual(dw.head_zoom.starts, 0)
+
+    def test_unset_animation_falls_back_to_lightning_if_zoom_fails(self):
+        dw = _Wallet("bitcoin", None)
+        dw.head_zoom.fits = False
+        dw.effects = _Effects()
+        dw._celebrate_payment()
+        self.assertEqual(dw.effects.mode, "lightning")
+
     def test_bitcoin_zooms_the_head(self):
         dw = _Wallet("bitcoin")
         dw._celebrate_payment()

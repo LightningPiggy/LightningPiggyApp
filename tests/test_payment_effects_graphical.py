@@ -83,6 +83,22 @@ class TestEffects(unittest.TestCase):
         finally:
             effect.stop()
 
+    def test_expired_strikes_are_hidden(self):
+        effect = PaymentEffects()
+        try:
+            effect.start("lightning")
+            effect.draw(500)
+            self.assertFalse(effect.items[0][0].has_flag(lv.obj.FLAG.HIDDEN))
+            self.assertTrue(effect.items[-1][0].has_flag(lv.obj.FLAG.HIDDEN))
+            effect.draw(4000)
+            self.assertTrue(effect.items[0][0].has_flag(lv.obj.FLAG.HIDDEN))
+            self.assertFalse(effect.items[-1][0].has_flag(lv.obj.FLAG.HIDDEN))
+            effect.draw(4900)
+            for obj, *_ in effect.items:
+                self.assertTrue(obj.has_flag(lv.obj.FLAG.HIDDEN))
+        finally:
+            effect.stop()
+
     def test_timer_finishes_on_its_own(self):
         effect = PaymentEffects()
         effect.start("bubbles")
