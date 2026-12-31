@@ -380,7 +380,10 @@ class Dashboard:
         self.dragged = False
         title_font = FontManager.getFont(size=16 if small else 24)
         left = 2 * p + 24
-        limit = w - head - left - 2 * p
+        button_size = min(head - 6, 48)
+        wifi_w = _width(lv.SYMBOL.WIFI, title_font)
+        wifi_x = w - p - button_size - max(12, p) - wifi_w
+        limit = wifi_x - left - p
         if len(self.slots) > 1 and active in self.slots and not app._is_screen_locked():
             names = _wallet_names(prefs, self.slots)
             picker = self.picker = lv.dropdown(root)
@@ -407,7 +410,7 @@ class Dashboard:
             add_focus_border(picker)
         else:
             _label(root, title, left, 0, limit, head, title_font, text)
-        button_size = min(head - 6, 48)
+        self.wifi = _label(root, lv.SYMBOL.WIFI, wifi_x, 0, wifi_w, head, title_font, text)
         gear = _box(
             root,
             w - p - button_size,
@@ -505,6 +508,12 @@ class Dashboard:
             self.qr_back.remove_flag(lv.obj.FLAG.HIDDEN)
         else:
             self.qr_back.add_flag(lv.obj.FLAG.HIDDEN)
+
+    def set_online(self, online):
+        if online:
+            self.wifi.remove_flag(lv.obj.FLAG.HIDDEN)
+        else:
+            self.wifi.add_flag(lv.obj.FLAG.HIDDEN)
 
     def _icon(self, parent, name, size, color):
         icon = lv.image(parent)
