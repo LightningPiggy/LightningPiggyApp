@@ -3,6 +3,7 @@ import asyncio
 import unittest
 import mpos
 import displaywallet
+import piggy_i18n
 import piggy_notifications as alerts
 from wallet import Wallet
 
@@ -58,6 +59,17 @@ class TestBackgroundPayments(unittest.TestCase):
         self.assertIsNone(w.poll_success_cb)
         alerts.clear()
         self.assertEqual(len(self.drawer.items), 0)
+
+    def test_drawer_text_follows_the_language(self):
+        messages = piggy_i18n._messages
+        piggy_i18n._messages = {"Payment received": "Paiement re\xe7u"}
+        try:
+            self.wallet.handle_new_balance(1, False)
+            alerts.leave(self.wallet, "notify", self.oink)
+            self.wallet.handle_new_balance(22, False)
+            self.assertEqual(self.drawer.items[alerts.RECEIPT].text, "Paiement re\xe7u")
+        finally:
+            piggy_i18n._messages = messages
 
     def test_off_and_unsupported_os_stop_the_session(self):
         for value in ("off", "unknown"):
