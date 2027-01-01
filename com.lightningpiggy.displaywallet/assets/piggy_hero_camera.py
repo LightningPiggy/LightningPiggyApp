@@ -7,6 +7,7 @@
 # the frame into the hero. Named with a piggy_ prefix because MicroPythonOS
 # apps share one module namespace.
 
+from piggy_i18n import message, tr
 import lvgl as lv
 
 try:
@@ -22,7 +23,7 @@ except ImportError:
 # would otherwise keep them in config.json itself, among the wallet settings.
 CAMERA_CONFIG = "config_hero_camera.json"
 
-MSG_NO_MEMORY = ("There isn't enough free memory to keep a photo this size. "
+MSG_NO_MEMORY = message("There isn't enough free memory to keep a photo this size. "
                  "Pick a lower resolution in the camera settings and try again.")
 
 # The photos shown frozen on closing camera screens (see _freeze), with the
@@ -83,7 +84,7 @@ class HeroCameraActivity(CameraActivity if CameraActivity is not None else objec
             # The camera reuses its buffer for the next frame: keep a copy.
             frame = bytes(frame)
         except MemoryError:
-            self.status_label.set_text(MSG_NO_MEMORY)
+            self.status_label.set_text(tr(MSG_NO_MEMORY))
             self.status_label_cont.remove_flag(lv.obj.FLAG.HIDDEN)
             return
         rotation = -10 * CameraManager.get_cameras()[0].get_rotation_degrees()
