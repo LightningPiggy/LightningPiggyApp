@@ -1,7 +1,9 @@
 """Desktop MicroPython tests for wallet language selection and display data."""
+import time
 import unittest
 
 import piggy_i18n as i18n
+from onchain_wallet import OnchainWallet
 from payment import Payment
 from piggy_scan_checks import check_lnbits_readkey, describe
 
@@ -73,6 +75,40 @@ class TestWalletLanguage(unittest.TestCase):
         self.assertEqual(generated.comment, "Feb 1 confirmed")
         Payment.use_symbol = True
         self.assertEqual(str(Payment(1, 21, "")), "Received ₿21")
+
+    def test_generated_dates_use_the_month_names_of_the_language(self):
+        i18n._read_catalogue = self.read
+        captions = (
+            ("en", "Dec 31 confirmed", "Aug 1 self-transfer", "pending"),
+            ("fr", "31 déc. confirmé", "1 août transfert interne", "en attente"),
+            ("es", "31 dic confirmada", "1 ago transferencia interna", "pendiente"),
+        )
+        for code, dated, transfer, undated in captions:
+            self.assertEqual(i18n.configure(Prefs(code)), code)
+            for comment, shown in (
+                ("Dec 31 confirmed", dated),
+                ("Aug 1 self-transfer", transfer),
+                ("pending", undated),
+            ):
+                payment = Payment(1, 21, comment, generated=True)
+                self.assertEqual(str(payment), "21 sats: " + shown)
+                self.assertEqual(payment.comment, comment)
+
+    def test_every_month_is_translated(self):
+        i18n._read_catalogue = self.read
+        wallet = OnchainWallet("zpub1234example")
+        for _, code in self.languages:
+            if code == "en":
+                continue
+            self.assertEqual(i18n.configure(Prefs(code)), code)
+            shown = set()
+            for month in range(1, 13):
+                date = wallet._format_date(time.mktime((2026, month, 15, 12, 0, 0, 0, 0)))
+                text = str(Payment(1, 21, date + " confirmed", generated=True))
+                self.assertFalse(date in text)
+                self.assertIn("15", text)
+                shown.add(text)
+            self.assertEqual(len(shown), 12)
 
     def test_scan_checks_and_error_diagnostics_keep_stable_values(self):
         i18n.configure(Prefs("test"))

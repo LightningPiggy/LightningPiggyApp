@@ -69,8 +69,11 @@ class Payment:
             return self.comment
         if self.comment == "Time to Start Stacking!":
             return tr(self.comment)
-        parts = self.comment.rsplit(" ", 1)
+        parts = self.comment.split(" ")
         parts[-1] = tr(parts[-1])
+        if len(parts) == 3:
+            month, day, status = parts
+            return tr(month + " {}").format(day) + " " + status
         return " ".join(parts)
 
     def __str__(self):

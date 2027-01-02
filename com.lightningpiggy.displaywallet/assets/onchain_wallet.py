@@ -10,8 +10,11 @@ from payment import Payment
 from unique_sorted_list import UniqueSortedList
 
 
-_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
-           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_MONTH_DAY = (
+    message("Jan {}"), message("Feb {}"), message("Mar {}"), message("Apr {}"),
+    message("May {}"), message("Jun {}"), message("Jul {}"), message("Aug {}"),
+    message("Sep {}"), message("Oct {}"), message("Nov {}"), message("Dec {}"),
+)
 
 
 def _try_int(v):
@@ -296,7 +299,7 @@ class OnchainWallet(Wallet):
         """Format epoch time as 'Apr 16' (month + day)."""
         try:
             t = time.localtime(epoch_time)
-            return "{} {}".format(_MONTHS[t[1] - 1], t[2])
+            return _MONTH_DAY[t[1] - 1].format(t[2])
         except Exception:
             return ""
 
