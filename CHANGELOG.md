@@ -1,3 +1,7 @@
+0.8.4
+=====
+- New setting: Language. Lightning Piggy now speaks French and Spanish as well as English. System default follows the language of MicroPythonOS, and stays English on versions that don't have a language setting yet. Screens that belong to MicroPythonOS, such as the one for typing in a setting, keep their own language. Thanks to Ben Weeks for the setting and both translations (#90, #91, #92)
+
 0.8.3
 =====
 - New payment animations in Settings -> Customise -> Payment Animation: Lightning strikes, Bubbles and Graffiti, next to Confetti and None. They take about two seconds. Lightning strikes is the new default; an animation you chose before is kept. With the "Biiiit... cooooin!" sound, the shouting head still shows when no animation was chosen or with Confetti; the three new animations show with every sound. Choosing one shows it once, without sound. Thanks to Ben Weeks for the animations (#96)

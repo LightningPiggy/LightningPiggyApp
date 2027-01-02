@@ -2,6 +2,7 @@
 
 import sys
 import mpos
+from piggy_i18n import message, tr
 
 try:
     from mpos import Notification, NotificationManager
@@ -10,7 +11,7 @@ except ImportError:  # Older MicroPythonOS builds
 
 APP = "com.lightningpiggy.displaywallet"
 RECEIPT = APP + ".payment"
-OPTIONS = [("Off", "off"), ("Notify", "notify"), ("Notify + 3 oinks", "oink")]
+OPTIONS = [(message("Off"), "off"), (message("Notify"), "notify"), (message("Notify + 3 oinks"), "oink")]
 
 # A wallet's task or NostrManager owns the connection. Transfer its callbacks
 # instead of starting another poll loop or retaining a destroyed LVGL screen.
@@ -57,7 +58,7 @@ def received(delta):
         # The OS persists the drawer. No amount, memo, address or wallet ID.
         NotificationManager.notify(Notification(
             notification_id=RECEIPT, title="Lightning Piggy",
-            text="Payment received", app_fullname=APP, auto_cancel=True))
+            text=tr("Payment received"), app_fullname=APP, auto_cancel=True))
     except Exception as e:
         print("Payment notification unavailable:", type(e).__name__)
     if _play_oink:
